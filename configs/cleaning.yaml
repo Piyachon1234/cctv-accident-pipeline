@@ -1,0 +1,107 @@
+# Data Cleaning, Quality Assurance, Splitting, and Stage 2 Crop Configuration
+# Reference: Technical Specification Section 3
+
+video_audit:
+  use_ffprobe: true
+  min_file_bytes: 1024
+  min_frame_count: 5
+  min_width: 160
+  min_height: 120
+  sample_frames_for_hash: 6
+  phash_hamming_threshold: 8
+  dhash_hamming_threshold: 8
+  dedup_match_ratio: 0.50
+  # Higher priority wins when resolving cross-dataset duplicates (e.g. CADP vs ACCIDENT)
+  dataset_priority:
+    - thai_cross_domain_test
+    - thai_live_cctv
+    - accident_benchmark
+    - tumtraf_a
+    - cadp
+  compilation_filtering:
+    trim_intro_outro: true
+    dark_frame_mean_threshold: 12.0
+    static_intro_diff_threshold: 0.005
+    max_trim_fraction: 0.25
+    reject_split_screen: true
+    split_screen_seam_std_threshold: 4.5
+    watermark_masks: {}  # Optional per-source or per-camera normalized rects [x1, y1, x2, y2]
+  standardization:
+    use_ffmpeg_mpdecimate: true
+    frame_diff_dedup_eps: 0.002
+    output_color_space: BGR
+  image_dedup:
+    phash_hamming_threshold: 6
+    dhash_hamming_threshold: 6
+    check_horizontal_flip: true
+
+frame_extraction:
+  kfeavi:
+    enabled: true
+    beta_quantile: 0.70
+    min_fps: 5.0
+    max_fps: 10.0
+    min_samples_for_beta: 5
+    filter_global_camera_shake: true
+    max_global_l1_spike: 0.45
+  visual_quality:
+    laplacian_blur_threshold: 50.0
+    min_brightness: 10.0
+    max_brightness: 245.0
+    min_pixel_std: 4.0
+  lighting_weather:
+    night_v_mean_threshold: 65.0
+    night_dark_ratio_threshold: 0.65
+    rain_glare_bright_ratio_threshold: 0.045
+    rain_glare_sat_threshold: 45.0
+  occlusion:
+    max_occlusion_ratio: 0.70
+    retain_heavily_occluded_for_stress_test: true
+  privacy_sanitization:
+    enabled: true
+    privacy_blur_sources:
+      - thai_live_cctv
+      - bma
+      - doh
+      - itic
+    blur_kernel_size: 31
+    blur_sigma: 15.0
+  static_roi_mask:
+    enabled: true
+    roi_masks_dir: data/cleaned/roi_masks
+
+label_validation:
+  clip_out_of_bounds: true
+  min_box_area_px: 64         # Filters micro-noise < 8x8 px while preserving valid distant vehicles (<100 px)
+  duplicate_iou_threshold: 0.95
+  verify_negative_empty_txt: true
+  remove_orphaned_labels: true
+
+splitting:
+  train_ratio: 0.65
+  val_ratio: 0.15
+  test_ratio: 0.20
+  split_group_key: video_id   # Options: video_id, incident_id, camera_id
+  synthetic_train_only: true  # CARLA synthetic clips allowed ONLY in train split
+  held_out_sources:
+    - thai_cross_domain_test
+    - thai_roadway_pool
+  seed: 42
+  hard_negative_mining:
+    enabled: true
+    top_k_per_video: 10
+    near_miss_min_iou: 0.05
+    near_miss_max_iou: 0.45
+
+stage2_crops:
+  pad_ratio: 0.20             # +20% padding on all sides, clamped to image bounds
+  min_crop_size_px: 32        # Reject < 32x32 px prior to resizing
+  max_aspect_ratio: 6.0
+  max_hard_negative_crops_per_frame: 2
+  # Critical Left-Hand Traffic Preservation constraint
+  allow_horizontal_flip: false
+
+logging:
+  cleaning_report_path: logs/cleaning_report.json
+  dropped_samples_csv_path: logs/dropped_samples.csv
+  manifest_jsonl_path: data/cleaned/manifest.jsonl

@@ -1,0 +1,34 @@
+# Stage 1 YOLOv26m Training Configuration
+# Reference: Technical Specification Section 5
+
+model: yolo26m.pt
+data_6class: configs/accident_data.yaml
+data_single_cls: configs/accident_data_single_cls.yaml
+
+single_cls: false
+imgsz: 1280              # Primary: 1280 (elevated CCTV) or 640 (benchmark comparison)
+epochs: 100
+batch: 16
+patience: 20
+freeze: 10               # Freeze backbone layers [:10]
+optimizer: auto
+lr0: 0.01
+lrf: 0.01
+weight_decay: 0.0005
+workers: 8
+seed: 42
+project: logs/stage1_yolo26m
+name: yolo26m_6class_1280
+
+# Critical Augmentation Constraint — Left-Hand Traffic Preservation
+# Horizontal/vertical flips MUST remain 0.0 to preserve Thailand left-turn merge semantics.
+fliplr: 0.0
+flipud: 0.0
+degrees: 5.0             # Small camera tilt jitter only
+translate: 0.1
+scale: 0.4
+hsv_h: 0.015
+hsv_s: 0.5
+hsv_v: 0.4
+mosaic: 0.8
+close_mosaic: 10

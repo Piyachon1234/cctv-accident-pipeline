@@ -1,0 +1,82 @@
+# Stage 2 Event Crop Classifier Training Configuration
+# Reference: Technical Specification Section 5
+
+shared:
+  data_dir: data/stage2_crops
+  output_dir: logs/stage2_classifiers
+  num_classes: 5
+  class_names:
+    - 0_normal_traffic
+    - 1_rear_end
+    - 2_curve_runoff
+    - 3_left_turn_merge
+    - 4_red_light_crash
+  seed: 42
+  num_workers: 4
+
+  # Loss & Class Imbalance
+  loss: focal                 # focal | cross_entropy
+  focal_gamma: 2.0
+  use_class_weights: true
+  class_weight_strategy: effective_num   # effective_num | inverse_freq
+  label_smoothing: 0.0
+
+  # Transfer Learning Stability & Calibration
+  freeze_bn_stats: true       # Keep BatchNorm inside frozen layers in eval() mode
+  calibrate_temperature: true
+  target_far_for_thresholds: 0.02
+  early_stopping_patience: 10
+  grad_clip_norm: 1.0
+  use_amp: true
+
+  # Crop Preprocessing & Left-Hand Traffic Safe Augmentations
+  crop_resize_mode: letterbox # letterbox | stretch
+  horizontal_flip: false      # HARD-FORBIDDEN: preserves Thailand left-hand traffic semantics
+  vertical_flip: false        # HARD-FORBIDDEN: preserves rollover orientation
+  box_jitter_prob: 0.50       # Simulates Stage 1 YOLO bounding box localization shift
+  box_jitter_scale: 0.08
+  color_jitter:
+    brightness: 0.25
+    contrast: 0.25
+    saturation: 0.20
+    hue: 0.04
+  gaussian_blur_prob: 0.20
+  jpeg_artifact_prob: 0.15
+
+models:
+  efficientnet_b7:
+    timm_or_torchvision: torchvision
+    img_size: 600
+    vram_saving_img_size: 224
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+    batch_size: 8
+    epochs: 40
+    lr: 0.0003
+    weight_decay: 0.0001
+    dropout: 0.5
+    in_features: 2560
+
+  nasnetalarge:
+    timm_or_torchvision: timm
+    img_size: 331
+    vram_saving_img_size: 224
+    mean: [0.5, 0.5, 0.5]     # TensorFlow [-1, 1] normalization
+    std: [0.5, 0.5, 0.5]
+    batch_size: 8
+    epochs: 40
+    lr: 0.0003
+    weight_decay: 0.0001
+    in_features: 4032
+
+  shufflenet_v2_x2_0:
+    timm_or_torchvision: torchvision
+    img_size: 224
+    vram_saving_img_size: 224
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+    batch_size: 32
+    epochs: 50
+    lr: 0.0005
+    weight_decay: 0.0001
+    in_features: 2048

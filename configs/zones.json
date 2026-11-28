@@ -1,0 +1,5709 @@
+{
+  "schema_version": "1.1",
+  "description": "Per-camera static ROI polygons (Tier 2), optional approach signal ROIs, boundary hysteresis, and optional homography matrices.",
+  "cameras": {
+    "bma_intersection_01": {
+      "description": "Bangkok BMA urban signalized intersection with continuous left-turn lane (left-hand traffic)",
+      "roi_mask_path": "data/cleaned/roi_masks/bma_intersection_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "Curve_Boundary_Zone": [],
+      "Left_Turn_Merge_Zone": [
+        [
+          60,
+          420
+        ],
+        [
+          360,
+          400
+        ],
+        [
+          430,
+          680
+        ],
+        [
+          80,
+          700
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          340,
+          260
+        ],
+        [
+          940,
+          260
+        ],
+        [
+          980,
+          660
+        ],
+        [
+          300,
+          660
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          450,
+          40
+        ],
+        [
+          820,
+          40
+        ],
+        [
+          820,
+          210
+        ],
+        [
+          450,
+          210
+        ]
+      ]
+    },
+    "doh_curve_01": {
+      "description": "Thailand DOH elevated highway curve prone to curve run-off and rear-end crashes",
+      "roi_mask_path": "data/cleaned/roi_masks/doh_curve_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 10.0,
+      "homography_matrix": null,
+      "Curve_Boundary_Zone": [
+        [
+          180,
+          180
+        ],
+        [
+          1060,
+          160
+        ],
+        [
+          1180,
+          680
+        ],
+        [
+          100,
+          680
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [],
+      "Intersection_Conflict_Zone": [],
+      "traffic_light_roi": null
+    },
+    "thai_cross_domain_default": {
+      "description": "Default full-frame fallback template for unseen Thai Roadway Surveillance Pool cameras",
+      "roi_mask_path": null,
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 6.0,
+      "homography_matrix": null,
+      "Curve_Boundary_Zone": [
+        [
+          40,
+          40
+        ],
+        [
+          1240,
+          40
+        ],
+        [
+          1240,
+          680
+        ],
+        [
+          40,
+          680
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          320
+        ],
+        [
+          520,
+          320
+        ],
+        [
+          520,
+          720
+        ],
+        [
+          0,
+          720
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          200,
+          160
+        ],
+        [
+          1080,
+          160
+        ],
+        [
+          1080,
+          640
+        ],
+        [
+          200,
+          640
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "bmd45_normal_cctv_cam_00": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_00",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_00.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          378,
+          1
+        ],
+        [
+          1829,
+          1
+        ],
+        [
+          1829,
+          459
+        ],
+        [
+          378,
+          459
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_01": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_01",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          147,
+          96
+        ],
+        [
+          1824,
+          96
+        ],
+        [
+          1824,
+          460
+        ],
+        [
+          147,
+          460
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_02": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_02",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_02.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          320,
+          7
+        ],
+        [
+          1824,
+          7
+        ],
+        [
+          1824,
+          462
+        ],
+        [
+          320,
+          462
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_03": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_03",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_03.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          1857,
+          0
+        ],
+        [
+          1857,
+          525
+        ],
+        [
+          0,
+          525
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_04": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_04",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_04.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          82,
+          50
+        ],
+        [
+          1605,
+          50
+        ],
+        [
+          1605,
+          376
+        ],
+        [
+          82,
+          376
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_05": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_05",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_05.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          491,
+          8
+        ],
+        [
+          1920,
+          8
+        ],
+        [
+          1920,
+          557
+        ],
+        [
+          491,
+          557
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_06": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_06",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_06.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          797,
+          53
+        ],
+        [
+          1920,
+          53
+        ],
+        [
+          1920,
+          532
+        ],
+        [
+          797,
+          532
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_07": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_07",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_07.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          88,
+          11
+        ],
+        [
+          1695,
+          11
+        ],
+        [
+          1695,
+          673
+        ],
+        [
+          88,
+          673
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_08": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_08",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_08.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          216,
+          0
+        ],
+        [
+          1824,
+          0
+        ],
+        [
+          1824,
+          462
+        ],
+        [
+          216,
+          462
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_09": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_09",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_09.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          209,
+          82
+        ],
+        [
+          1824,
+          82
+        ],
+        [
+          1824,
+          461
+        ],
+        [
+          209,
+          461
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_10": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_10",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_10.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          117,
+          86
+        ],
+        [
+          1352,
+          86
+        ],
+        [
+          1352,
+          1079
+        ],
+        [
+          117,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          616,
+          431
+        ],
+        [
+          616,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          293,
+          161
+        ],
+        [
+          1175,
+          161
+        ],
+        [
+          1175,
+          917
+        ],
+        [
+          293,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          269,
+          0
+        ],
+        [
+          1346,
+          0
+        ],
+        [
+          1346,
+          732
+        ],
+        [
+          269,
+          732
+        ]
+      ]
+    },
+    "bmd45_normal_cctv_cam_11": {
+      "description": "Auto-generated Tier 2 ROI template for bmd45_normal_cctv_cam_11",
+      "roi_mask_path": "data/cleaned/roi_masks/bmd45_normal_cctv_cam_11.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          153,
+          86
+        ],
+        [
+          1766,
+          86
+        ],
+        [
+          1766,
+          1079
+        ],
+        [
+          153,
+          1079
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          431
+        ],
+        [
+          805,
+          431
+        ],
+        [
+          805,
+          1079
+        ],
+        [
+          0,
+          1079
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          383,
+          161
+        ],
+        [
+          1535,
+          161
+        ],
+        [
+          1535,
+          917
+        ],
+        [
+          383,
+          917
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          316,
+          8
+        ],
+        [
+          1763,
+          8
+        ],
+        [
+          1763,
+          651
+        ],
+        [
+          316,
+          651
+        ]
+      ]
+    },
+    "hf_cctv_cam_00": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_00",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_00.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          430,
+          43
+        ],
+        [
+          640,
+          43
+        ],
+        [
+          640,
+          175
+        ],
+        [
+          430,
+          175
+        ]
+      ]
+    },
+    "hf_cctv_cam_01": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_01",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          39,
+          26
+        ],
+        [
+          634,
+          26
+        ],
+        [
+          634,
+          591
+        ],
+        [
+          39,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_cam_02": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_02",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_02.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          36,
+          66
+        ],
+        [
+          382,
+          66
+        ],
+        [
+          382,
+          591
+        ],
+        [
+          36,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_cam_03": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_03",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_03.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          39,
+          171
+        ],
+        [
+          563,
+          171
+        ],
+        [
+          563,
+          591
+        ],
+        [
+          39,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_cam_04": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_04",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_04.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "hf_cctv_cam_05": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_05",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_05.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          130,
+          90
+        ],
+        [
+          492,
+          90
+        ],
+        [
+          492,
+          472
+        ],
+        [
+          130,
+          472
+        ]
+      ]
+    },
+    "hf_cctv_cam_06": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_06",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_06.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          77,
+          0
+        ],
+        [
+          577,
+          0
+        ],
+        [
+          577,
+          230
+        ],
+        [
+          77,
+          230
+        ]
+      ]
+    },
+    "hf_cctv_cam_07": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_07",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_07.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          39,
+          0
+        ],
+        [
+          559,
+          0
+        ],
+        [
+          559,
+          591
+        ],
+        [
+          39,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_cam_08": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_08",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_08.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          38,
+          491
+        ],
+        [
+          104,
+          491
+        ],
+        [
+          104,
+          591
+        ],
+        [
+          38,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_cam_09": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_09",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_09.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          466,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          375
+        ],
+        [
+          466,
+          375
+        ]
+      ]
+    },
+    "hf_cctv_cam_10": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_10",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_10.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "hf_cctv_cam_11": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_cam_11",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_cam_11.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          633,
+          0
+        ],
+        [
+          633,
+          245
+        ],
+        [
+          0,
+          245
+        ]
+      ]
+    },
+    "hf_vid_cam_00": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_00",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_00.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          31
+        ],
+        [
+          588,
+          31
+        ],
+        [
+          588,
+          359
+        ],
+        [
+          51,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          145
+        ],
+        [
+          268,
+          145
+        ],
+        [
+          268,
+          359
+        ],
+        [
+          0,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          56
+        ],
+        [
+          511,
+          56
+        ],
+        [
+          511,
+          305
+        ],
+        [
+          127,
+          305
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          311,
+          32
+        ],
+        [
+          487,
+          32
+        ],
+        [
+          487,
+          112
+        ],
+        [
+          311,
+          112
+        ]
+      ]
+    },
+    "hf_vid_cam_01": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_01",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          38
+        ],
+        [
+          588,
+          38
+        ],
+        [
+          588,
+          359
+        ],
+        [
+          51,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          150
+        ],
+        [
+          268,
+          150
+        ],
+        [
+          268,
+          359
+        ],
+        [
+          0,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          63
+        ],
+        [
+          511,
+          63
+        ],
+        [
+          511,
+          306
+        ],
+        [
+          127,
+          306
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "hf_vid_cam_02": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_02",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_02.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          64
+        ],
+        [
+          588,
+          64
+        ],
+        [
+          588,
+          359
+        ],
+        [
+          51,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          167
+        ],
+        [
+          268,
+          167
+        ],
+        [
+          268,
+          359
+        ],
+        [
+          0,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          87
+        ],
+        [
+          511,
+          87
+        ],
+        [
+          511,
+          311
+        ],
+        [
+          127,
+          311
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          18,
+          23
+        ],
+        [
+          509,
+          23
+        ],
+        [
+          509,
+          145
+        ],
+        [
+          18,
+          145
+        ]
+      ]
+    },
+    "hf_vid_cam_03": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_03",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_03.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          46,
+          74
+        ],
+        [
+          538,
+          74
+        ],
+        [
+          538,
+          359
+        ],
+        [
+          46,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          173
+        ],
+        [
+          245,
+          173
+        ],
+        [
+          245,
+          359
+        ],
+        [
+          0,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          116,
+          96
+        ],
+        [
+          467,
+          96
+        ],
+        [
+          467,
+          312
+        ],
+        [
+          116,
+          312
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          21,
+          50
+        ],
+        [
+          481,
+          50
+        ],
+        [
+          481,
+          171
+        ],
+        [
+          21,
+          171
+        ]
+      ]
+    },
+    "hf_vid_cam_04": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_04",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_04.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          197,
+          85
+        ],
+        [
+          430,
+          85
+        ],
+        [
+          430,
+          359
+        ],
+        [
+          197,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          175,
+          180
+        ],
+        [
+          291,
+          180
+        ],
+        [
+          291,
+          359
+        ],
+        [
+          175,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          230,
+          106
+        ],
+        [
+          396,
+          106
+        ],
+        [
+          396,
+          314
+        ],
+        [
+          230,
+          314
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "hf_vid_cam_05": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_05",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_05.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          268,
+          95
+        ],
+        [
+          607,
+          95
+        ],
+        [
+          607,
+          359
+        ],
+        [
+          268,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          236,
+          187
+        ],
+        [
+          405,
+          187
+        ],
+        [
+          405,
+          359
+        ],
+        [
+          236,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          316,
+          115
+        ],
+        [
+          558,
+          115
+        ],
+        [
+          558,
+          316
+        ],
+        [
+          316,
+          316
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          291,
+          34
+        ],
+        [
+          640,
+          34
+        ],
+        [
+          640,
+          119
+        ],
+        [
+          291,
+          119
+        ]
+      ]
+    },
+    "hf_vid_cam_06": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_06",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_06.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          137,
+          74
+        ],
+        [
+          505,
+          74
+        ],
+        [
+          505,
+          359
+        ],
+        [
+          137,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          102,
+          173
+        ],
+        [
+          285,
+          173
+        ],
+        [
+          285,
+          359
+        ],
+        [
+          102,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          189,
+          96
+        ],
+        [
+          452,
+          96
+        ],
+        [
+          452,
+          312
+        ],
+        [
+          189,
+          312
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          211,
+          60
+        ],
+        [
+          566,
+          60
+        ],
+        [
+          566,
+          182
+        ],
+        [
+          211,
+          182
+        ]
+      ]
+    },
+    "hf_vid_cam_07": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_07",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_07.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          45,
+          126
+        ],
+        [
+          522,
+          126
+        ],
+        [
+          522,
+          304
+        ],
+        [
+          45,
+          304
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          188
+        ],
+        [
+          238,
+          188
+        ],
+        [
+          238,
+          304
+        ],
+        [
+          0,
+          304
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          113,
+          139
+        ],
+        [
+          453,
+          139
+        ],
+        [
+          453,
+          275
+        ],
+        [
+          113,
+          275
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "hf_cctv_accidents_cam_00": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_00",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_00.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          430,
+          43
+        ],
+        [
+          640,
+          43
+        ],
+        [
+          640,
+          175
+        ],
+        [
+          430,
+          175
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_01": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_01",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          26
+        ],
+        [
+          634,
+          26
+        ],
+        [
+          634,
+          591
+        ],
+        [
+          0,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_02": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_02",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_02.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          36,
+          66
+        ],
+        [
+          382,
+          66
+        ],
+        [
+          382,
+          591
+        ],
+        [
+          36,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_03": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_03",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_03.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          39,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          591
+        ],
+        [
+          39,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_04": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_04",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_04.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "hf_cctv_accidents_cam_05": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_05",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_05.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          130,
+          90
+        ],
+        [
+          492,
+          90
+        ],
+        [
+          492,
+          472
+        ],
+        [
+          130,
+          472
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_06": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_06",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_06.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          77,
+          0
+        ],
+        [
+          635,
+          0
+        ],
+        [
+          635,
+          420
+        ],
+        [
+          77,
+          420
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_07": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_07",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_07.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          39,
+          0
+        ],
+        [
+          559,
+          0
+        ],
+        [
+          559,
+          591
+        ],
+        [
+          39,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_08": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_08",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_08.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          38,
+          26
+        ],
+        [
+          635,
+          26
+        ],
+        [
+          635,
+          591
+        ],
+        [
+          38,
+          591
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_09": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_09",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_09.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          8,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          375
+        ],
+        [
+          8,
+          375
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_10": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_10",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_10.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          457,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          176
+        ],
+        [
+          457,
+          176
+        ]
+      ]
+    },
+    "hf_cctv_accidents_cam_11": {
+      "description": "Auto-generated Tier 2 ROI template for hf_cctv_accidents_cam_11",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_cctv_accidents_cam_11.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          636,
+          0
+        ],
+        [
+          636,
+          473
+        ],
+        [
+          0,
+          473
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_00": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_00",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_00.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          620,
+          0
+        ],
+        [
+          620,
+          323
+        ],
+        [
+          0,
+          323
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_01": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_01",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          590
+        ],
+        [
+          0,
+          590
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_02": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_02",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_02.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          17,
+          40
+        ],
+        [
+          640,
+          40
+        ],
+        [
+          640,
+          459
+        ],
+        [
+          17,
+          459
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_03": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_03",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_03.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          23,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          559
+        ],
+        [
+          23,
+          559
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_04": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_04",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_04.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          36,
+          7
+        ],
+        [
+          535,
+          7
+        ],
+        [
+          535,
+          437
+        ],
+        [
+          36,
+          437
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_05": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_05",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_05.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          21,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          443
+        ],
+        [
+          21,
+          443
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_06": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_06",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_06.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          616
+        ],
+        [
+          0,
+          616
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_07": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_07",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_07.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          625,
+          0
+        ],
+        [
+          625,
+          498
+        ],
+        [
+          0,
+          498
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_08": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_08",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_08.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          99,
+          36
+        ],
+        [
+          638,
+          36
+        ],
+        [
+          638,
+          461
+        ],
+        [
+          99,
+          461
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_09": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_09",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_09.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          17,
+          16
+        ],
+        [
+          568,
+          16
+        ],
+        [
+          568,
+          532
+        ],
+        [
+          17,
+          532
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_10": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_10",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_10.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          434
+        ],
+        [
+          0,
+          434
+        ]
+      ]
+    },
+    "hf_hien_accidents_cam_11": {
+      "description": "Auto-generated Tier 2 ROI template for hf_hien_accidents_cam_11",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_hien_accidents_cam_11.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          51,
+          51
+        ],
+        [
+          588,
+          51
+        ],
+        [
+          588,
+          639
+        ],
+        [
+          51,
+          639
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          255
+        ],
+        [
+          268,
+          255
+        ],
+        [
+          268,
+          639
+        ],
+        [
+          0,
+          639
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          127,
+          95
+        ],
+        [
+          511,
+          95
+        ],
+        [
+          511,
+          543
+        ],
+        [
+          127,
+          543
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          0,
+          35
+        ],
+        [
+          591,
+          35
+        ],
+        [
+          591,
+          468
+        ],
+        [
+          0,
+          468
+        ]
+      ]
+    },
+    "hf_vid_cam_08": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_08",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_08.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          70,
+          76
+        ],
+        [
+          414,
+          76
+        ],
+        [
+          414,
+          216
+        ],
+        [
+          70,
+          216
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          38,
+          124
+        ],
+        [
+          209,
+          124
+        ],
+        [
+          209,
+          216
+        ],
+        [
+          38,
+          216
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          119,
+          86
+        ],
+        [
+          364,
+          86
+        ],
+        [
+          364,
+          193
+        ],
+        [
+          119,
+          193
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          40,
+          28
+        ],
+        [
+          633,
+          28
+        ],
+        [
+          633,
+          129
+        ],
+        [
+          40,
+          129
+        ]
+      ]
+    },
+    "hf_vid_cam_09": {
+      "description": "Auto-generated Tier 2 ROI template for hf_vid_cam_09",
+      "roi_mask_path": "data/cleaned/roi_masks/hf_vid_cam_09.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          167,
+          166
+        ],
+        [
+          482,
+          166
+        ],
+        [
+          482,
+          359
+        ],
+        [
+          167,
+          359
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          137,
+          233
+        ],
+        [
+          294,
+          233
+        ],
+        [
+          294,
+          359
+        ],
+        [
+          137,
+          359
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          212,
+          181
+        ],
+        [
+          437,
+          181
+        ],
+        [
+          437,
+          327
+        ],
+        [
+          212,
+          327
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          228,
+          53
+        ],
+        [
+          584,
+          53
+        ],
+        [
+          584,
+          190
+        ],
+        [
+          228,
+          190
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_00": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_00",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_00.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          57,
+          46
+        ],
+        [
+          662,
+          46
+        ],
+        [
+          662,
+          575
+        ],
+        [
+          57,
+          575
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          230
+        ],
+        [
+          301,
+          230
+        ],
+        [
+          301,
+          575
+        ],
+        [
+          0,
+          575
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          143,
+          86
+        ],
+        [
+          575,
+          86
+        ],
+        [
+          575,
+          488
+        ],
+        [
+          143,
+          488
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          159,
+          0
+        ],
+        [
+          694,
+          0
+        ],
+        [
+          694,
+          249
+        ],
+        [
+          159,
+          249
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_01": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_01",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_01.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          175,
+          0
+        ],
+        [
+          1221,
+          0
+        ],
+        [
+          1221,
+          339
+        ],
+        [
+          175,
+          339
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_02": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_02",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_02.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          295,
+          0
+        ],
+        [
+          1223,
+          0
+        ],
+        [
+          1223,
+          307
+        ],
+        [
+          295,
+          307
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_03": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_03",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_03.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          341,
+          114
+        ],
+        [
+          433,
+          114
+        ],
+        [
+          433,
+          295
+        ],
+        [
+          341,
+          295
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_04": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_04",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_04.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          337,
+          0
+        ],
+        [
+          432,
+          0
+        ],
+        [
+          432,
+          294
+        ],
+        [
+          337,
+          294
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_05": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_05",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_05.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          295,
+          0
+        ],
+        [
+          1221,
+          0
+        ],
+        [
+          1221,
+          307
+        ],
+        [
+          295,
+          307
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_06": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_06",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_06.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          295,
+          0
+        ],
+        [
+          1221,
+          0
+        ],
+        [
+          1221,
+          308
+        ],
+        [
+          295,
+          308
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_07": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_07",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_07.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          170,
+          67
+        ],
+        [
+          549,
+          67
+        ],
+        [
+          549,
+          265
+        ],
+        [
+          170,
+          265
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_08": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_08",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_08.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": null
+    },
+    "sherlockab_cctv_cam_09": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_09",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_09.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          1173,
+          3
+        ],
+        [
+          1218,
+          3
+        ],
+        [
+          1218,
+          59
+        ],
+        [
+          1173,
+          59
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_10": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_10",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_10.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          102,
+          57
+        ],
+        [
+          1177,
+          57
+        ],
+        [
+          1177,
+          719
+        ],
+        [
+          102,
+          719
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          287
+        ],
+        [
+          537,
+          287
+        ],
+        [
+          537,
+          719
+        ],
+        [
+          0,
+          719
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          255,
+          107
+        ],
+        [
+          1023,
+          107
+        ],
+        [
+          1023,
+          611
+        ],
+        [
+          255,
+          611
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          170,
+          0
+        ],
+        [
+          1218,
+          0
+        ],
+        [
+          1218,
+          152
+        ],
+        [
+          170,
+          152
+        ]
+      ]
+    },
+    "sherlockab_cctv_cam_11": {
+      "description": "Auto-generated Tier 2 ROI template for sherlockab_cctv_cam_11",
+      "roi_mask_path": "data/cleaned/roi_masks/sherlockab_cctv_cam_11.png",
+      "fps_nominal": 10.0,
+      "boundary_margin_px": 8.0,
+      "homography_matrix": null,
+      "auto_generated": true,
+      "verified_by_human": false,
+      "Curve_Boundary_Zone": [
+        [
+          57,
+          46
+        ],
+        [
+          662,
+          46
+        ],
+        [
+          662,
+          575
+        ],
+        [
+          57,
+          575
+        ]
+      ],
+      "Left_Turn_Merge_Zone": [
+        [
+          0,
+          230
+        ],
+        [
+          301,
+          230
+        ],
+        [
+          301,
+          575
+        ],
+        [
+          0,
+          575
+        ]
+      ],
+      "Intersection_Conflict_Zone": [
+        [
+          143,
+          86
+        ],
+        [
+          575,
+          86
+        ],
+        [
+          575,
+          488
+        ],
+        [
+          143,
+          488
+        ]
+      ],
+      "traffic_light_roi": [
+        [
+          89,
+          0
+        ],
+        [
+          692,
+          0
+        ],
+        [
+          692,
+          239
+        ],
+        [
+          89,
+          239
+        ]
+      ]
+    }
+  }
+}
