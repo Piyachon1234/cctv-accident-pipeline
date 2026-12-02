@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -112,60 +112,50 @@ def check_video_integrity(
     min_h = int(cfg.get("min_height", 120))
 
     path = Path(video_path)
-    if not path.exists() or not path.is_file():
+    size_bytes = 0
+    width = height = reported = decoded = 0
+    fps = 0.0
+
+    def _result(is_valid: bool, reason: str, details: str = "") -> VideoIntegrityResult:
         return VideoIntegrityResult(
             video_path=str(path),
-            is_valid=False,
-            reason="missing_file",
-            details="File does not exist or is not a regular file",
+            is_valid=is_valid,
+            file_size_bytes=size_bytes,
+            width=width,
+            height=height,
+            fps=fps,
+            reported_frames=reported,
+            decoded_frames=decoded,
+            reason=reason,
+            details=details,
         )
+
+    if not path.exists() or not path.is_file():
+        return _result(False, "missing_file", "File does not exist or is not a regular file")
 
     size_bytes = path.stat().st_size
     if size_bytes <= 0:
-        return VideoIntegrityResult(
-            video_path=str(path),
-            is_valid=False,
-            file_size_bytes=size_bytes,
-            reason="zero_byte_file",
-            details="File is 0 bytes",
-        )
+        return _result(False, "zero_byte_file", "File is 0 bytes")
     if size_bytes < min_bytes:
-        return VideoIntegrityResult(
-            video_path=str(path),
-            is_valid=False,
-            file_size_bytes=size_bytes,
-            reason="truncated_or_undersized",
-            details=f"Size {size_bytes} < min_file_bytes {min_bytes}",
+        return _result(
+            False, "truncated_or_undersized", f"Size {size_bytes} < min_file_bytes {min_bytes}"
         )
 
     if use_ffprobe and cfg.get("use_ffprobe", True):
         ok_probe, probe_msg = _run_ffprobe_check(path)
         if not ok_probe:
-            return VideoIntegrityResult(
-                video_path=str(path),
-                is_valid=False,
-                file_size_bytes=size_bytes,
-                reason="ffprobe_corrupt",
-                details=probe_msg,
-            )
+            return _result(False, "ffprobe_corrupt", probe_msg)
 
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         cap.release()
-        return VideoIntegrityResult(
-            video_path=str(path),
-            is_valid=False,
-            file_size_bytes=size_bytes,
-            reason="opencv_cannot_open",
-            details="cv2.VideoCapture failed to open file",
-        )
+        return _result(False, "opencv_cannot_open", "cv2.VideoCapture failed to open file")
 
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
     fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
     reported = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
 
-    decoded = 0
     while True:
         ret, frame = cap.read()
         if not ret or frame is None or frame.size == 0:
@@ -179,18 +169,7 @@ def check_video_integrity(
 
     if decoded == 0:
         cap.release()
-        return VideoIntegrityResult(
-            video_path=str(path),
-            is_valid=False,
-            file_size_bytes=size_bytes,
-            width=width,
-            height=height,
-            fps=fps,
-            reported_frames=reported,
-            decoded_frames=0,
-            reason="zero_decodable_frames",
-            details="No frames could be decoded",
-        )
+        return _result(False, "zero_decodable_frames", "No frames could be decoded")
 
     # Check if container is truncated at tail when reported_frames is much larger
     if reported > decoded:
@@ -208,17 +187,8 @@ def check_video_integrity(
             decoded = actual
             if decoded < int(0.8 * reported) and reported > min_frames:
                 cap.release()
-                return VideoIntegrityResult(
-                    video_path=str(path),
-                    is_valid=False,
-                    file_size_bytes=size_bytes,
-                    width=width,
-                    height=height,
-                    fps=fps,
-                    reported_frames=reported,
-                    decoded_frames=decoded,
-                    reason="truncated_stream",
-                    details=f"Decoded {decoded} frames vs reported {reported}",
+                return _result(
+                    False, "truncated_stream", f"Decoded {decoded} frames vs reported {reported}"
                 )
         else:
             decoded = max(decoded, reported)
@@ -226,44 +196,18 @@ def check_video_integrity(
     cap.release()
 
     if decoded < min_frames:
-        return VideoIntegrityResult(
-            video_path=str(path),
-            is_valid=False,
-            file_size_bytes=size_bytes,
-            width=width,
-            height=height,
-            fps=fps,
-            reported_frames=reported,
-            decoded_frames=decoded,
-            reason="insufficient_frames",
-            details=f"Decoded {decoded} < min_frame_count {min_frames}",
+        return _result(
+            False, "insufficient_frames", f"Decoded {decoded} < min_frame_count {min_frames}"
         )
 
     if width < min_w or height < min_h:
-        return VideoIntegrityResult(
-            video_path=str(path),
-            is_valid=False,
-            file_size_bytes=size_bytes,
-            width=width,
-            height=height,
-            fps=fps,
-            reported_frames=reported,
-            decoded_frames=decoded,
-            reason="resolution_too_low",
-            details=f"Resolution {width}x{height} below minimum {min_w}x{min_h}",
+        return _result(
+            False,
+            "resolution_too_low",
+            f"Resolution {width}x{height} below minimum {min_w}x{min_h}",
         )
 
-    return VideoIntegrityResult(
-        video_path=str(path),
-        is_valid=True,
-        file_size_bytes=size_bytes,
-        width=width,
-        height=height,
-        fps=fps,
-        reported_frames=reported,
-        decoded_frames=decoded,
-        reason="ok",
-    )
+    return _result(True, "ok")
 
 
 def compute_phash(frame_bgr: np.ndarray) -> int:
@@ -760,6 +704,30 @@ def audit_video_collection(
     return deduped
 
 
+_POPCOUNT_LUT = np.array([bin(x).count("1") for x in range(256)], dtype=np.uint8)
+
+
+def batch_hamming_distance(hashes_u64: np.ndarray, query_u64: int | np.uint64) -> np.ndarray:
+    """Vectorized 64-bit Hamming distance between an array of uint64 hashes and one query hash."""
+    xor = np.bitwise_xor(hashes_u64, np.uint64(query_u64))
+    return _POPCOUNT_LUT[xor.view(np.uint8).reshape(-1, 8)].sum(axis=1)
+
+
+def compute_normalized_thumb(frame_bgr: np.ndarray, size: int = 64) -> np.ndarray:
+    """Return zero-mean, unit-L2-norm grayscale thumbnail vector for fast cosine/Pearson correlation."""
+    gray = (
+        cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+        if frame_bgr.ndim == 3
+        else frame_bgr
+    )
+    small = cv2.resize(gray, (size, size), interpolation=cv2.INTER_AREA).astype(np.float32).reshape(-1)
+    small = small - float(np.mean(small))
+    norm = float(np.linalg.norm(small))
+    if norm > 1e-6:
+        small = small / norm
+    return small
+
+
 def deduplicate_images_with_flip_guard(
     image_records: Sequence[Dict[str, Any]],
     phash_thresh: int = 6,
@@ -773,15 +741,20 @@ def deduplicate_images_with_flip_guard(
         "cadp",
     ),
     audit_logger: Optional[AuditLogger] = None,
+    near_dup_dhash_thresh: int = 4,
+    near_dup_corr_thresh: float = 0.92,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Deduplicate pre-extracted image datasets AND strip offline horizontally flipped copies.
 
     Protects Thailand Left-Hand Traffic semantics against datasets that shipped flipped
-    augmentations (e.g., Roboflow / Hugging Face exports).
+    augmentations (e.g., Roboflow / Hugging Face exports) and closes the visual near-duplicate
+    gap where frames have dHash <= near_dup_dhash_thresh and pixel correlation >= near_dup_corr_thresh
+    even when pHash exceeds phash_thresh.
     """
     kept: List[Dict[str, Any]] = []
     dropped: List[Dict[str, Any]] = []
-    kept_hashes: List[Tuple[str, int, int, int, int]] = []  # (sid, ph, dh, ph_flip, dh_flip)
+    # (sid, ph, dh, ph_flip, dh_flip, thumb, thumb_flip)
+    kept_sigs: List[Tuple[str, int, int, int, int, np.ndarray, np.ndarray]] = []
     prio = [s.lower() for s in priority_sources]
 
     def _img_rank(r: Dict[str, Any]) -> Tuple[int, int, str, str]:
@@ -793,64 +766,186 @@ def deduplicate_images_with_flip_guard(
     # Sort deterministically so held-out / non-augmented images survive first
     sorted_recs = sorted(image_records, key=_img_rank)
 
+    def _drop(rec: Dict[str, Any], img_p: Path, reason: str, details: str = "") -> None:
+        dropped.append(rec)
+        if audit_logger is not None:
+            audit_logger.log_event(
+                stage="image_dedup",
+                sample_id=str(rec.get("sample_id", img_p.stem)),
+                source_dataset=str(rec.get("source_dataset", "unknown")),
+                file_path=img_p,
+                action="dropped",
+                reason=reason,
+                details=details,
+            )
+
     for rec in sorted_recs:
         img_p = Path(str(rec.get("image_path") or rec.get("file_path") or ""))
         img = cv2.imread(str(img_p))
         if img is None:
-            dropped.append(rec)
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="image_dedup",
-                    sample_id=str(rec.get("sample_id", img_p.stem)),
-                    source_dataset=str(rec.get("source_dataset", "unknown")),
-                    file_path=img_p,
-                    action="dropped",
-                    reason="unreadable_image",
-                )
+            _drop(rec, img_p, "unreadable_image")
             continue
 
         ph = compute_phash(img)
         dh = compute_dhash(img)
+        thumb = compute_normalized_thumb(img, size=64)
         flipped = cv2.flip(img, 1)
         ph_flip = compute_phash(flipped)
         dh_flip = compute_dhash(flipped)
+        thumb_flip = compute_normalized_thumb(flipped, size=64)
 
         dup_reason: Optional[str] = None
         dup_match_sid = ""
-        for ex_sid, ex_ph, ex_dh, ex_ph_f, ex_dh_f in kept_hashes:
-            if (
-                hamming_distance(ph, ex_ph) <= phash_thresh
-                and hamming_distance(dh, ex_dh) <= dhash_thresh
-            ):
-                dup_reason = "duplicate_image"
-                dup_match_sid = ex_sid
-                break
-            if check_horizontal_flip and (
-                hamming_distance(ph, ex_ph_f) <= phash_thresh
-                and hamming_distance(dh, ex_dh_f) <= dhash_thresh
-            ):
-                dup_reason = "horizontal_flip_duplicate"
-                dup_match_sid = ex_sid
+        for ex_sid, ex_ph, ex_dh, ex_ph_f, ex_dh_f, ex_th, ex_th_f in kept_sigs:
+            checks = [(ex_ph, ex_dh, ex_th, "duplicate_image", "near_duplicate_image")]
+            if check_horizontal_flip:
+                checks.append(
+                    (ex_ph_f, ex_dh_f, ex_th_f, "horizontal_flip_duplicate", "horizontal_flip_near_duplicate")
+                )
+            for ref_ph, ref_dh, ref_th, exact_tag, near_tag in checks:
+                d_val = hamming_distance(dh, ref_dh)
+                if hamming_distance(ph, ref_ph) <= phash_thresh and d_val <= dhash_thresh:
+                    dup_reason, dup_match_sid = exact_tag, ex_sid
+                    break
+                if (
+                    near_dup_dhash_thresh >= 0
+                    and d_val <= near_dup_dhash_thresh
+                    and float(np.dot(thumb, ref_th)) >= near_dup_corr_thresh
+                ):
+                    dup_reason, dup_match_sid = near_tag, ex_sid
+                    break
+            if dup_reason is not None:
                 break
 
         if dup_reason is not None:
-            dropped.append(rec)
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="image_dedup",
-                    sample_id=str(rec.get("sample_id", img_p.stem)),
-                    source_dataset=str(rec.get("source_dataset", "unknown")),
-                    file_path=img_p,
-                    action="dropped",
-                    reason=dup_reason,
-                    details=f"Matched {dup_match_sid}",
-                )
+            _drop(rec, img_p, dup_reason, details=f"Matched {dup_match_sid}")
         else:
             sid = str(rec.get("sample_id", img_p.stem))
             kept.append(rec)
-            kept_hashes.append((sid, ph, dh, ph_flip, dh_flip))
+            kept_sigs.append((sid, ph, dh, ph_flip, dh_flip, thumb, thumb_flip))
 
     return kept, dropped
+
+
+def cluster_visually_similar_video_ids(
+    records: Sequence[Dict[str, Any]],
+    dhash_thresh: int = 4,
+    corr_thresh: float = 0.85,
+    check_horizontal_flip: bool = True,
+    audit_logger: Optional[AuditLogger] = None,
+) -> Dict[str, Any]:
+    """Unify ``video_id`` groups for visually similar CCTV scenes prior to group-aware splitting.
+
+    Standalone image datasets (e.g., HuggingFace exports) often lack true clip/video IDs and
+    may contain sibling frames from the same CCTV incident separated by synthetic buckets or
+    scraped across multiple sources. Merging visually matching scenes (dHash <= dhash_thresh
+    and normalized pixel correlation >= corr_thresh) via Union-Find ensures ``group_aware_stratified_split``
+    never splits sibling frames across train/val/test.
+
+    Mutates ``rec["video_id"]`` in place (saving prior value to ``rec["original_video_id"]``)
+    and returns summary statistics.
+    """
+    n = len(records)
+    if n < 2:
+        return {"records_scanned": n, "merges_applied": 0, "unique_video_ids_before": n, "unique_video_ids_after": n}
+
+    # Precompute dHash + normalized thumbnails once per readable record
+    valid_indices: List[int] = []
+    dhashes: List[int] = []
+    dhashes_flip: List[int] = []
+    thumbs: List[np.ndarray] = []
+    thumbs_flip: List[np.ndarray] = []
+
+    for i, rec in enumerate(records):
+        img_p = Path(str(rec.get("image_path") or rec.get("file_path") or ""))
+        img = cv2.imread(str(img_p))
+        if img is None:
+            continue
+        valid_indices.append(i)
+        dhashes.append(compute_dhash(img))
+        thumbs.append(compute_normalized_thumb(img, size=64))
+        if check_horizontal_flip:
+            fl = cv2.flip(img, 1)
+            dhashes_flip.append(compute_dhash(fl))
+            thumbs_flip.append(compute_normalized_thumb(fl, size=64))
+
+    unique_before = {str(r.get("video_id", f"row_{idx}")) for idx, r in enumerate(records)}
+    if len(valid_indices) < 2:
+        return {
+            "records_scanned": len(valid_indices),
+            "merges_applied": 0,
+            "unique_video_ids_before": len(unique_before),
+            "unique_video_ids_after": len(unique_before),
+        }
+
+    # Union-Find over video_id strings (so existing same-video frames stay grouped transitively)
+    parent: Dict[str, str] = {v: v for v in unique_before}
+
+    def _find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: str, b: str) -> bool:
+        ra, rb = _find(a), _find(b)
+        if ra == rb:
+            return False
+        # Deterministic canonical root (lexicographically smaller)
+        if ra < rb:
+            parent[rb] = ra
+        else:
+            parent[ra] = rb
+        return True
+
+    dh_arr = np.array(dhashes, dtype=np.uint64)
+    dh_flip_arr = np.array(dhashes_flip, dtype=np.uint64) if check_horizontal_flip else None
+    vids_valid = [str(records[i].get("video_id", f"row_{i}")) for i in valid_indices]
+    m = len(valid_indices)
+    merges = 0
+
+    orientations: List[Tuple[np.ndarray, List[np.ndarray]]] = [(dh_arr, thumbs)]
+    if dh_flip_arr is not None:
+        orientations.append((dh_flip_arr, thumbs_flip))
+
+    for i in range(m - 1):
+        vi = vids_valid[i]
+        for ref_hashes, ref_thumbs in orientations:
+            dists = batch_hamming_distance(ref_hashes[i + 1 :], dh_arr[i])
+            for rel in np.where(dists <= dhash_thresh)[0]:
+                j = i + 1 + int(rel)
+                vj = vids_valid[j]
+                if _find(vi) != _find(vj) and float(np.dot(thumbs[i], ref_thumbs[j])) >= corr_thresh:
+                    if _union(vi, vj):
+                        merges += 1
+
+    reassigned = 0
+    for idx, rec in enumerate(records):
+        old_vid = str(rec.get("video_id", f"row_{idx}"))
+        new_vid = _find(old_vid)
+        if new_vid != old_vid:
+            rec.setdefault("original_video_id", old_vid)
+            rec["video_id"] = new_vid
+            reassigned += 1
+            if audit_logger is not None:
+                audit_logger.log_event(
+                    stage="scene_clustering",
+                    sample_id=str(rec.get("sample_id", f"row_{idx}")),
+                    source_dataset=str(rec.get("source_dataset", "unknown")),
+                    file_path=str(rec.get("image_path") or rec.get("file_path") or ""),
+                    action="modified",
+                    reason="merged_visually_similar_scene_group",
+                    details=f"{old_vid} -> {new_vid}",
+                )
+
+    unique_after = {str(r.get("video_id", f"row_{idx}")) for idx, r in enumerate(records)}
+    return {
+        "records_scanned": len(valid_indices),
+        "merges_applied": merges,
+        "records_reassigned": reassigned,
+        "unique_video_ids_before": len(unique_before),
+        "unique_video_ids_after": len(unique_after),
+    }
 
 
 def discover_videos(raw_dir: str | Path, source_dataset: str) -> List[VideoRecord]:

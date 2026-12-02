@@ -12,10 +12,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import json
 import logging
 import os
 import re
 import socket
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -24,6 +26,10 @@ from urllib.parse import urlparse
 logger = logging.getLogger("cctv.security")
 
 CAMERA_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+EMAIL_ADDR_RE = re.compile(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$"
+)
+SMTP_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}$")
 SIGNATURE_HEADER = "X-Signature-256"
 TIMESTAMP_HEADER = "X-Alert-Timestamp"
 ALERT_ID_HEADER = "X-Alert-Id"
@@ -60,6 +66,34 @@ def safe_join(base: str | Path, *parts: str) -> Path:
     return target
 
 
+def _check_host_ssrf(
+    host: str,
+    port: int,
+    allow_private_network: bool,
+    label: str,
+    private_flag_name: str,
+) -> None:
+    """Resolve ``host`` and reject link-local/multicast/reserved (and optionally private) IPs."""
+    addrs = []
+    try:
+        addrs = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, int(port))
+            addrs = [ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos]
+        except (socket.gaierror, ValueError, OSError) as exc:
+            logger.warning("Could not resolve %s host %s at start-up: %s", label, host, exc)
+
+    for ip in addrs:
+        if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+            raise ValueError(f"{label} host resolves to forbidden address {ip}")
+        if (ip.is_loopback or ip.is_private) and not allow_private_network:
+            raise ValueError(
+                f"{label} host resolves to private/loopback address {ip}; "
+                f"set {private_flag_name}=True if this is intentional"
+            )
+
+
 def validate_webhook_url(
     url: str,
     allow_insecure: bool = False,
@@ -83,25 +117,8 @@ def validate_webhook_url(
     if parsed.username or parsed.password:
         raise ValueError("Webhook URL must not embed credentials; use the signing secret instead")
 
-    host = parsed.hostname
-    addrs = []
-    try:
-        addrs = [ipaddress.ip_address(host)]
-    except ValueError:
-        try:
-            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
-            addrs = [ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos]
-        except (socket.gaierror, ValueError, OSError) as exc:
-            logger.warning("Could not resolve webhook host %s at start-up: %s", host, exc)
-
-    for ip in addrs:
-        if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
-            raise ValueError(f"Webhook host resolves to forbidden address {ip}")
-        if (ip.is_loopback or ip.is_private) and not allow_private_network:
-            raise ValueError(
-                f"Webhook host resolves to private/loopback address {ip}; "
-                "set allow_private_webhook=True if this is intentional"
-            )
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    _check_host_ssrf(parsed.hostname, port, allow_private_network, "Webhook", "allow_private_webhook")
     return url
 
 
@@ -144,3 +161,78 @@ def harden_path(path: str | Path, mode: int) -> None:
         os.chmod(path, mode)
     except OSError as exc:  # pragma: no cover - platform dependent
         logger.debug("chmod %s failed: %s", path, exc)
+
+
+def sanitize_header_value(value: Any, max_len: int = 200) -> str:
+    """Strip CR/LF and control characters from header values to prevent SMTP header injection."""
+    text = str(value)
+    cleaned = "".join(" " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in text)
+    cleaned = " ".join(cleaned.split())
+    return cleaned[:max_len]
+
+
+def validate_email_address(address: Any) -> str:
+    """Validate a single email address and reject CR/LF header-injection attempts."""
+    if not isinstance(address, str):
+        raise ValueError(f"Email address must be a string, got {type(address).__name__}")
+    raw = address.strip()
+    if not raw or len(raw) > 254:
+        raise ValueError(f"Invalid email address length: {address!r}")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValueError(f"Control characters forbidden in email address: {address!r}")
+    if not EMAIL_ADDR_RE.match(raw) or ".." in raw:
+        raise ValueError(f"Malformed email address: {address!r}")
+    return raw
+
+
+def sha256_file(path: str | Path, chunk_size: int = 65536) -> str:
+    """Compute streaming SHA-256 hex digest of a file."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        while chunk := fh.read(chunk_size):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def append_jsonl_secure(
+    path: str | Path,
+    record: Dict[str, Any],
+    lock: Optional[threading.Lock] = None,
+    mode: int = 0o600,
+) -> None:
+    """Append one JSONL record with fsync and owner-only permissions on creation."""
+    p = Path(path)
+    line = json.dumps(record, default=str) + "\n"
+
+    def _write() -> None:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        new_file = not p.exists()
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if new_file:
+            harden_path(p, mode)
+
+    if lock is not None:
+        with lock:
+            _write()
+    else:
+        _write()
+
+
+def validate_smtp_host(
+    host: Any,
+    port: int = 587,
+    allow_private_network: bool = False,
+) -> str:
+    """Validate an SMTP server hostname/IP with SSRF protection against link-local/private targets."""
+    if not isinstance(host, str):
+        raise ValueError(f"SMTP host must be a string, got {type(host).__name__}")
+    cleaned = host.strip()
+    if not cleaned or not SMTP_HOST_RE.match(cleaned) or ".." in cleaned:
+        raise ValueError(f"Invalid SMTP host {host!r}")
+    if not (1 <= int(port) <= 65535):
+        raise ValueError(f"Invalid SMTP port: {port}")
+    _check_host_ssrf(cleaned, int(port), allow_private_network, "SMTP", "allow_private_smtp")
+    return cleaned

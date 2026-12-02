@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import os
 import shutil
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -162,6 +161,15 @@ def _count_metadata_lines(dest_dir: Path) -> int:
     if not meta_path.exists():
         return 0
     return sum(1 for line in meta_path.read_text(encoding="utf-8").splitlines() if line.strip())
+
+
+def _write_metadata_jsonl(dest_dir: Path, meta_records: Sequence[Dict[str, Any]]) -> Path:
+    """Write dataset metadata records as JSON Lines into dest_dir/metadata.jsonl."""
+    meta_path = dest_dir / "metadata.jsonl"
+    with meta_path.open("w", encoding="utf-8") as f:
+        for rec in meta_records:
+            f.write(json.dumps(rec) + "\n")
+    return meta_path
 
 
 def _clear_image_label_dirs(dest_dir: Path) -> None:
@@ -480,10 +488,7 @@ def _download_and_parse_parquet_urls(
             pq_path.unlink(missing_ok=True)
 
     shutil.rmtree(cache_dir, ignore_errors=True)
-    meta_path = dest_dir / "metadata.jsonl"
-    with meta_path.open("w", encoding="utf-8") as f:
-        for rec in meta_records:
-            f.write(json.dumps(rec) + "\n")
+    meta_path = _write_metadata_jsonl(dest_dir, meta_records)
 
     return {
         "dataset_id": dataset_id,
@@ -663,10 +668,7 @@ def _parse_parquet_files_to_yolo(
     if cache_dir.exists():
         shutil.rmtree(cache_dir, ignore_errors=True)
 
-    meta_path = dest_dir / "metadata.jsonl"
-    with meta_path.open("w", encoding="utf-8") as f:
-        for rec in meta_records:
-            f.write(json.dumps(rec) + "\n")
+    meta_path = _write_metadata_jsonl(dest_dir, meta_records)
 
     return {
         "dataset_id": dataset_id,
@@ -708,7 +710,7 @@ def acquire_hf_video_subset(
     for ds_id in dataset_ids:
         try:
             files = api.list_repo_files(ds_id, repo_type="dataset")
-        except Exception as exc:
+        except Exception:
             continue
 
         vids = [f for f in files if f.lower().endswith(video_exts)]
@@ -756,10 +758,7 @@ def acquire_hf_video_subset(
 
         shutil.rmtree(dest_dir / "_raw_dl", ignore_errors=True)
         if downloaded:
-            meta_path = dest_dir / "metadata.jsonl"
-            with meta_path.open("w", encoding="utf-8") as f:
-                for rec in meta_records:
-                    f.write(json.dumps(rec) + "\n")
+            meta_path = _write_metadata_jsonl(dest_dir, meta_records)
             return {
                 "dataset_id": ds_id,
                 "status": "downloaded",
@@ -808,7 +807,7 @@ def acquire_thai_public_cctv_snapshots(
                 img_url = item.get("image_url") or item.get("snapshot_url") or item.get("url")
                 if not img_url or not str(img_url).startswith("http"):
                     continue
-                ok, _ = check_disk_budget(dest_dir, dl_bytes[0], max_download_gb, min_free_gb)
+                ok, _, _ = check_disk_budget(dest_dir, dl_bytes[0], max_download_gb, min_free_gb)
                 if not ok:
                     break
                 ir = requests.get(str(img_url), headers={"User-Agent": USER_AGENT}, timeout=10)
@@ -842,9 +841,7 @@ def acquire_thai_public_cctv_snapshots(
             notes.append(f"{feed_url}: {type(exc).__name__}")
 
     if meta_records:
-        with (dest_dir / "metadata.jsonl").open("w", encoding="utf-8") as f:
-            for rec in meta_records:
-                f.write(json.dumps(rec) + "\n")
+        _write_metadata_jsonl(dest_dir, meta_records)
 
     return {
         "source": "thai_live_cctv",
@@ -970,10 +967,7 @@ def acquire_hf_sherlockab_cctv(
         saved += 1
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
-    meta_path = dest_dir / "metadata.jsonl"
-    with meta_path.open("w", encoding="utf-8") as f:
-        for rec in meta_records:
-            f.write(json.dumps(rec) + "\n")
+    meta_path = _write_metadata_jsonl(dest_dir, meta_records)
 
     return {
         "dataset_id": dataset_id,
@@ -1163,6 +1157,27 @@ def acquire_tumtraf_sample(
     }
 
 
+def _finalize_acquisition_report(
+    report: Dict[str, Any],
+    root: Path,
+    dl_bytes: List[int],
+    max_download_gb: float,
+    min_free_gb: float,
+    report_path: str | Path,
+) -> Dict[str, Any]:
+    """Attach final disk/download stats and persist the JSON acquisition report."""
+    _, final_free_gb, total_dl_gb = check_disk_budget(
+        root, dl_bytes[0], max_download_gb, min_free_gb
+    )
+    report["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
+    report["total_downloaded_gb"] = total_dl_gb
+    report["final_free_gb"] = final_free_gb
+    rp = Path(report_path)
+    rp.parent.mkdir(parents=True, exist_ok=True)
+    rp.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
 def download_pdf_benchmark_datasets(
     data_root: str | Path = "data",
     report_path: str | Path = "logs/pdf_benchmark_acquisition_report.json",
@@ -1202,16 +1217,9 @@ def download_pdf_benchmark_datasets(
         max_download_gb=max_download_gb,
         min_free_gb=min_free_gb,
     )
-    _, final_free_gb, total_dl_gb = check_disk_budget(
-        root, dl_bytes[0], max_download_gb, min_free_gb
+    return _finalize_acquisition_report(
+        report, root, dl_bytes, max_download_gb, min_free_gb, report_path
     )
-    report["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
-    report["total_downloaded_gb"] = total_dl_gb
-    report["final_free_gb"] = final_free_gb
-    rp = Path(report_path)
-    rp.parent.mkdir(parents=True, exist_ok=True)
-    rp.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    return report
 
 
 def download_starter_datasets(
@@ -1334,17 +1342,9 @@ def download_starter_datasets(
         root / "raw" / "thai_live_cctv", dl_bytes, max_download_gb, min_free_gb
     )
 
-    _, final_free_gb, total_dl_gb = check_disk_budget(
-        root, dl_bytes[0], max_download_gb, min_free_gb
+    return _finalize_acquisition_report(
+        report, root, dl_bytes, max_download_gb, min_free_gb, report_path
     )
-    report["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
-    report["total_downloaded_gb"] = total_dl_gb
-    report["final_free_gb"] = final_free_gb
-
-    rp = Path(report_path)
-    rp.parent.mkdir(parents=True, exist_ok=True)
-    rp.write_text(json.dumps(report, indent=2), encoding="utf-8")
-    return report
 
 
 def main() -> None:  # pragma: no cover - CLI wrapper

@@ -527,3 +527,69 @@ def test_flip_duplicate_guard_parsers_roi_and_disk_budget(tmp_path: Path) -> Non
         tmp_path, downloaded_bytes=int(4.4 * 1024**3), max_download_gb=4.5, min_free_gb=1.0, incoming_bytes=int(0.5 * 1024**3)
     )
     assert ok_over is False
+
+
+def test_visual_scene_clustering_and_near_dup_guard_prevent_cross_split_leakage(tmp_path: Path) -> None:
+    from src.cleaning.video_dedup_audit import (
+        cluster_visually_similar_video_ids,
+        deduplicate_images_with_flip_guard,
+    )
+
+    # Create a structured asymmetric CCTV-like scene (road + building + car)
+    base_img = np.zeros((160, 240, 3), dtype=np.uint8)
+    base_img[:60, :] = (180, 160, 140)
+    base_img[60:, :] = (70, 70, 75)
+    cv2.rectangle(base_img, (20, 75), (90, 130), (220, 220, 230), -1)
+    cv2.line(base_img, (0, 145), (240, 65), (240, 240, 240), 3)
+
+    # Sibling frame 0.5s later: small moving car patch added (same background, corr ~0.90)
+    sib_img = base_img.copy()
+    cv2.rectangle(sib_img, (150, 95), (185, 125), (30, 30, 200), -1)
+
+    # Near-identical copy (tiny noise, corr > 0.99) and horizontal flip copy
+    near_copy = np.clip(base_img.astype(np.int16) + 2, 0, 255).astype(np.uint8)
+    flip_copy = cv2.flip(base_img, 1)
+
+    # Distinct scene
+    other_img = np.full((160, 240, 3), 40, dtype=np.uint8)
+    cv2.circle(other_img, (180, 40), 35, (250, 240, 100), -1)
+    cv2.rectangle(other_img, (10, 10), (110, 150), (120, 200, 90), -1)
+
+    p_base = tmp_path / "hf_a_0001.jpg"
+    p_sib = tmp_path / "hf_b_0099.jpg"
+    p_near = tmp_path / "hf_a_near.jpg"
+    p_flip = tmp_path / "hf_a_flip.jpg"
+    p_other = tmp_path / "hf_c_0001.jpg"
+    cv2.imwrite(str(p_base), base_img)
+    cv2.imwrite(str(p_sib), sib_img)
+    cv2.imwrite(str(p_near), near_copy)
+    cv2.imwrite(str(p_flip), flip_copy)
+    cv2.imwrite(str(p_other), other_img)
+
+    # 1. Near-duplicate + horizontal flip guard drops near_copy and flip_copy
+    kept, dropped = deduplicate_images_with_flip_guard(
+        [
+            {"sample_id": "base", "source_dataset": "hf_a", "image_path": str(p_base)},
+            {"sample_id": "near", "source_dataset": "hf_a", "image_path": str(p_near)},
+            {"sample_id": "flip", "source_dataset": "hf_a", "image_path": str(p_flip)},
+            {"sample_id": "other", "source_dataset": "hf_c", "image_path": str(p_other)},
+        ],
+        phash_thresh=0,  # Force near-dup dHash+corr branch to catch near_copy & flip_copy
+        dhash_thresh=0,
+        near_dup_dhash_thresh=4,
+        near_dup_corr_thresh=0.92,
+    )
+    assert {r["sample_id"] for r in kept} == {"base", "other"}
+    assert {r["sample_id"] for r in dropped} == {"near", "flip"}
+
+    # 2. Visual scene clustering merges sibling frames from DIFFERENT synthetic video_ids
+    recs = [
+        {"sample_id": "s_base", "video_id": "hf_a_vid_0001", "source_dataset": "hf_a", "image_path": str(p_base)},
+        {"sample_id": "s_sib", "video_id": "hf_b_vid_0099", "source_dataset": "hf_b", "image_path": str(p_sib)},
+        {"sample_id": "s_other", "video_id": "hf_c_vid_0005", "source_dataset": "hf_c", "image_path": str(p_other)},
+    ]
+    stats = cluster_visually_similar_video_ids(recs, dhash_thresh=4, corr_thresh=0.85)
+    assert stats["merges_applied"] == 1
+    assert recs[0]["video_id"] == recs[1]["video_id"]
+    assert recs[1]["original_video_id"] == "hf_b_vid_0099"
+    assert recs[2]["video_id"] != recs[0]["video_id"]

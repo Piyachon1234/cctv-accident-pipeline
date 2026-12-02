@@ -4,7 +4,7 @@ and per-class confidence threshold tuning for Stage 2 classifiers.
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence
 
 import numpy as np
 import torch
@@ -34,8 +34,44 @@ def compute_class_weights(
     return torch.tensor(weights, dtype=torch.float32)
 
 
+def _focal_ce_loss(
+    logits: torch.Tensor,
+    targets: torch.Tensor,
+    weight: Optional[torch.Tensor] = None,
+    gamma: float = 0.0,
+    label_smoothing: float = 0.0,
+) -> torch.Tensor:
+    """Shared multi-class CE / Focal Loss supporting both hard integer and soft Mixup targets."""
+    if targets.ndim == 2:
+        num_classes = logits.size(-1)
+        smooth_t = (1.0 - label_smoothing) * targets + (label_smoothing / max(1, num_classes))
+        log_probs = F.log_softmax(logits, dim=-1)
+        probs = torch.exp(log_probs).clamp(min=1e-7, max=1.0)
+        per_cls = -smooth_t * log_probs
+        if weight is not None:
+            per_cls = per_cls * weight.unsqueeze(0)
+        ce_loss = per_cls.sum(dim=-1)
+        if gamma > 0.0:
+            pt = (targets * probs).sum(dim=-1).clamp(min=1e-7, max=1.0)
+            return (torch.pow(1.0 - pt, gamma) * ce_loss).mean()
+        return ce_loss.mean()
+
+    ce_loss = F.cross_entropy(
+        logits,
+        targets,
+        weight=weight,
+        reduction="none",
+        label_smoothing=label_smoothing,
+    )
+    if gamma <= 0.0:
+        return ce_loss.mean()
+    log_pt = F.log_softmax(logits, dim=-1).gather(1, targets.unsqueeze(1)).squeeze(1)
+    pt = torch.exp(log_pt).clamp(min=1e-7, max=1.0)
+    return (torch.pow(1.0 - pt, gamma) * ce_loss).mean()
+
+
 class FocalLoss(nn.Module):
-    """Multi-class Focal Loss with optional class weights and label smoothing."""
+    """Multi-class Focal Loss with optional class weights, label smoothing, and Mixup soft targets."""
 
     def __init__(
         self,
@@ -53,17 +89,43 @@ class FocalLoss(nn.Module):
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         weight = self.alpha.to(logits.device) if self.alpha is not None else None
-        ce_loss = F.cross_entropy(
-            logits,
-            targets,
-            weight=weight,
-            reduction="none",
-            label_smoothing=self.label_smoothing,
+        return _focal_ce_loss(logits, targets, weight=weight, gamma=self.gamma, label_smoothing=self.label_smoothing)
+
+
+class LogitAdjustedLoss(nn.Module):
+    """Long-tail Logit-Adjusted Cross-Entropy / Focal Loss (Menon et al., ICLR 2021).
+
+    Shifts training logits by ``tau * log(class_priors)`` to enforce wider decision margins
+    for rare accident subtypes without oversampling memorization. Supports both hard integer
+    targets and soft Mixup targets.
+    """
+
+    def __init__(
+        self,
+        class_priors: Sequence[float],
+        tau: float = 0.5,
+        label_smoothing: float = 0.0,
+        focal_gamma: float = 0.0,
+        weight: Optional[torch.Tensor] = None,
+    ) -> None:
+        super().__init__()
+        priors = torch.tensor(list(class_priors), dtype=torch.float32).clamp(min=1e-6)
+        priors = priors / priors.sum()
+        self.register_buffer("log_priors", torch.log(priors))
+        self.tau = float(tau)
+        self.label_smoothing = float(label_smoothing)
+        self.focal_gamma = float(focal_gamma)
+        if weight is not None:
+            self.register_buffer("weight", weight.float())
+        else:
+            self.weight = None
+
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        adj_logits = logits + self.tau * self.log_priors.to(logits.device).unsqueeze(0)
+        weight = self.weight.to(logits.device) if self.weight is not None else None
+        return _focal_ce_loss(
+            adj_logits, targets, weight=weight, gamma=self.focal_gamma, label_smoothing=self.label_smoothing
         )
-        log_pt = F.log_softmax(logits, dim=-1).gather(1, targets.unsqueeze(1)).squeeze(1)
-        pt = torch.exp(log_pt).clamp(min=1e-7, max=1.0)
-        focal_factor = torch.pow(1.0 - pt, self.gamma)
-        return (focal_factor * ce_loss).mean()
 
 
 class TemperatureScaler(nn.Module):

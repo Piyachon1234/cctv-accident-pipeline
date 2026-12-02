@@ -302,3 +302,20 @@ def test_stage2_f1_curves_and_all_stages_dashboard(tmp_path: Path) -> None:
     assert Path(dash["json"]).exists()
     assert Path(dash["markdown"]).exists()
     assert Path(dash["dashboard"]["jpg"]).exists()
+
+
+def test_presentation_visualization_suite_generates_figures_and_html(tmp_path: Path) -> None:
+    from src.evaluation.presentation_viz import generate_presentation_suite
+
+    res = generate_presentation_suite(
+        project_root=".",
+        output_dir=tmp_path / "pres",
+        save_pdf=False,
+    )
+    assert len(res["figures"]) == 6
+    for fig_entry in res["figures"]:
+        p = Path(fig_entry["png"])
+        assert p.exists() and p.stat().st_size > 10_000
+    html_p = Path(res["html_deck"])
+    assert html_p.exists() and "data:image/png;base64," in html_p.read_text(encoding="utf-8")
+

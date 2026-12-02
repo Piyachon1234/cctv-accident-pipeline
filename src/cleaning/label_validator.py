@@ -120,6 +120,18 @@ def validate_yolo_label_file(
     if not path.exists():
         return [], stats
 
+    def _log(action: str, reason: str, details: str) -> None:
+        if audit_logger is not None:
+            audit_logger.log_event(
+                stage="label_validation",
+                sample_id=sid,
+                source_dataset=source_dataset,
+                file_path=path,
+                action=action,
+                reason=reason,
+                details=details,
+            )
+
     raw_text = path.read_text(encoding="utf-8")
     parsed_boxes: List[YoloBox] = []
 
@@ -131,16 +143,7 @@ def validate_yolo_label_file(
         parts = line.split()
         if len(parts) != 5:
             stats["rejected_schema"] += 1
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="label_validation",
-                    sample_id=sid,
-                    source_dataset=source_dataset,
-                    file_path=path,
-                    action="dropped",
-                    reason="invalid_yolo_schema",
-                    details=f"line={line_no}: expected 5 tokens, got {len(parts)}",
-                )
+            _log("dropped", "invalid_yolo_schema", f"line={line_no}: expected 5 tokens, got {len(parts)}")
             continue
 
         try:
@@ -151,44 +154,17 @@ def validate_yolo_label_file(
             xc, yc, w, h = (float(p) for p in parts[1:])
         except ValueError:
             stats["rejected_schema"] += 1
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="label_validation",
-                    sample_id=sid,
-                    source_dataset=source_dataset,
-                    file_path=path,
-                    action="dropped",
-                    reason="unparseable_yolo_values",
-                    details=f"line={line_no}: '{line}'",
-                )
+            _log("dropped", "unparseable_yolo_values", f"line={line_no}: '{line}'")
             continue
 
         if cls_id not in valid_classes:
             stats["rejected_class"] += 1
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="label_validation",
-                    sample_id=sid,
-                    source_dataset=source_dataset,
-                    file_path=path,
-                    action="dropped",
-                    reason="invalid_class_id",
-                    details=f"line={line_no}: class_id={cls_id} not in {sorted(valid_classes)}",
-                )
+            _log("dropped", "invalid_class_id", f"line={line_no}: class_id={cls_id} not in {sorted(valid_classes)}")
             continue
 
         if not all(math.isfinite(v) for v in (xc, yc, w, h)) or w <= 0.0 or h <= 0.0:
             stats["rejected_non_finite_or_dim"] += 1
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="label_validation",
-                    sample_id=sid,
-                    source_dataset=source_dataset,
-                    file_path=path,
-                    action="dropped",
-                    reason="non_finite_or_non_positive_dim",
-                    details=f"line={line_no}: ({xc}, {yc}, {w}, {h})",
-                )
+            _log("dropped", "non_finite_or_non_positive_dim", f"line={line_no}: ({xc}, {yc}, {w}, {h})")
             continue
 
         x1 = xc - w / 2.0
@@ -210,16 +186,7 @@ def validate_yolo_label_file(
         if is_oob:
             if not clip_bounds:
                 stats["rejected_oob"] += 1
-                if audit_logger is not None:
-                    audit_logger.log_event(
-                        stage="label_validation",
-                        sample_id=sid,
-                        source_dataset=source_dataset,
-                        file_path=path,
-                        action="dropped",
-                        reason="out_of_bounds_box",
-                        details=f"line={line_no}: ({xc}, {yc}, {w}, {h})",
-                    )
+                _log("dropped", "out_of_bounds_box", f"line={line_no}: ({xc}, {yc}, {w}, {h})")
                 continue
             clipped = _clip_yolo_box(xc, yc, w, h)
             if clipped is None:
@@ -227,31 +194,13 @@ def validate_yolo_label_file(
                 continue
             xc, yc, w, h = clipped
             stats["clipped_oob"] += 1
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="label_validation",
-                    sample_id=sid,
-                    source_dataset=source_dataset,
-                    file_path=path,
-                    action="modified",
-                    reason="clipped_out_of_bounds_box",
-                    details=f"line={line_no}",
-                )
+            _log("modified", "clipped_out_of_bounds_box", f"line={line_no}")
 
         box = YoloBox(class_id=cls_id, x_center=xc, y_center=yc, width=w, height=h)
         px_area = box.pixel_area(img_width, img_height)
         if px_area < min_area_px:
             stats["rejected_micro_noise"] += 1
-            if audit_logger is not None:
-                audit_logger.log_event(
-                    stage="label_validation",
-                    sample_id=sid,
-                    source_dataset=source_dataset,
-                    file_path=path,
-                    action="dropped",
-                    reason="micro_noise_box",
-                    details=f"line={line_no}: area_px={px_area:.2f} < {min_area_px}",
-                )
+            _log("dropped", "micro_noise_box", f"line={line_no}: area_px={px_area:.2f} < {min_area_px}")
             continue
 
         parsed_boxes.append(box)
@@ -268,16 +217,7 @@ def validate_yolo_label_file(
             if iou > dup_iou_thresh:
                 is_dup = True
                 stats["removed_duplicates"] += 1
-                if audit_logger is not None:
-                    audit_logger.log_event(
-                        stage="label_validation",
-                        sample_id=sid,
-                        source_dataset=source_dataset,
-                        file_path=path,
-                        action="dropped",
-                        reason="duplicate_gt_box",
-                        details=f"class_id={box.class_id}, iou={iou:.4f} > {dup_iou_thresh}",
-                    )
+                _log("dropped", "duplicate_gt_box", f"class_id={box.class_id}, iou={iou:.4f} > {dup_iou_thresh}")
                 break
         if not is_dup:
             deduped.append(box)

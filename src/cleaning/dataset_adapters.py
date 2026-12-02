@@ -5,11 +5,10 @@ to the unified canonical manifest schema.
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from src.cleaning.label_validator import YoloBox
 from src.common.constants import (
@@ -18,6 +17,7 @@ from src.common.constants import (
     NORMAL_CLASS_NAME,
     VIDEO_EXTENSIONS,
 )
+from src.common.security import sha256_file
 
 
 @dataclass
@@ -52,13 +52,7 @@ class CanonicalSampleRecord:
 def compute_file_sha256(path: str | Path) -> str:
     """Compute SHA-256 hex digest for provenance reproducibility."""
     p = Path(path)
-    if not p.exists() or not p.is_file():
-        return ""
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        while chunk := f.read(65536):
-            h.update(chunk)
-    return h.hexdigest()
+    return sha256_file(p) if p.is_file() else ""
 
 
 def map_source_label_to_stage2(raw_label: str) -> str:

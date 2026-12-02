@@ -12,7 +12,7 @@ import json
 import resource
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 import torch
@@ -434,6 +434,33 @@ def evaluate_thai_cross_domain(
     return out
 
 
+def _save_figure_png_jpg(
+    fig: Any,
+    out_path: str | Path,
+    dpi: int = 220,
+    save_jpg: bool = True,
+    extra_jpg: Optional[str | Path] = None,
+) -> Dict[str, str]:
+    """Persist a matplotlib figure as PNG (plus optional JPG + extra JPG copy) and close it."""
+    import matplotlib.pyplot as plt
+
+    png_path = Path(out_path)
+    png_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(str(png_path), dpi=dpi, facecolor="white")
+    saved: Dict[str, str] = {"png": str(png_path)}
+    if save_jpg:
+        jpg_path = png_path.with_suffix(".jpg")
+        fig.savefig(str(jpg_path), format="jpg", dpi=dpi, facecolor="white", pil_kwargs={"quality": 93})
+        saved["jpg"] = str(jpg_path)
+    if extra_jpg:
+        extra_p = Path(extra_jpg)
+        extra_p.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(str(extra_p), format="jpg", dpi=dpi, facecolor="white", pil_kwargs={"quality": 93})
+        saved["extra_jpg"] = str(extra_p)
+    plt.close(fig)
+    return saved
+
+
 def plot_ultralytics_style_confusion_matrix(
     cm_true_by_pred: Sequence[Sequence[int | float]],
     class_names: Sequence[str],
@@ -502,16 +529,7 @@ def plot_ultralytics_style_confusion_matrix(
             ax.text(j, i, label, ha="center", va="center", color=color, fontsize=11)
 
     plt.tight_layout()
-    png_path = Path(out_path)
-    png_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(str(png_path), dpi=220, facecolor="white")
-    saved: Dict[str, str] = {"png": str(png_path)}
-    if save_jpg:
-        jpg_path = png_path.with_suffix(".jpg")
-        fig.savefig(str(jpg_path), format="jpg", dpi=220, facecolor="white", pil_kwargs={"quality": 93})
-        saved["jpg"] = str(jpg_path)
-    plt.close(fig)
-    return saved
+    return _save_figure_png_jpg(fig, out_path, dpi=220, save_jpg=save_jpg)
 
 
 def save_stage2_confusion_matrices(
@@ -613,17 +631,13 @@ def save_stage2_confusion_matrices(
             cbar.outline.set_visible(False)
 
         plt.tight_layout(rect=[0, 0.04, 1, 0.93])
-        comp_png = root / "stage2_confusion_matrices_comparison.png"
-        comp_jpg = root / "stage2_confusion_matrices_comparison.jpg"
-        fig.savefig(str(comp_png), dpi=200, facecolor="white")
-        fig.savefig(str(comp_jpg), format="jpg", dpi=200, facecolor="white", pil_kwargs={"quality": 93})
-        comparison_paths = {"png": str(comp_png), "jpg": str(comp_jpg)}
-        if comparison_extra_jpg:
-            extra_p = Path(comparison_extra_jpg)
-            extra_p.parent.mkdir(parents=True, exist_ok=True)
-            fig.savefig(str(extra_p), format="jpg", dpi=200, facecolor="white", pil_kwargs={"quality": 93})
-            comparison_paths["extra_jpg"] = str(extra_p)
-        plt.close(fig)
+        comparison_paths = _save_figure_png_jpg(
+            fig,
+            root / "stage2_confusion_matrices_comparison.png",
+            dpi=200,
+            save_jpg=True,
+            extra_jpg=comparison_extra_jpg,
+        )
 
     return {"per_model": per_model_paths, "comparison": comparison_paths}
 
@@ -720,16 +734,7 @@ def plot_ultralytics_style_f1_curve(
     ax.legend(bbox_to_anchor=(1.03, 1.0), loc="upper left", frameon=True, fontsize=10)
 
     plt.tight_layout()
-    png_path = Path(out_path)
-    png_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(str(png_path), dpi=220, facecolor="white")
-    saved: Dict[str, str] = {"png": str(png_path)}
-    if save_jpg:
-        jpg_path = png_path.with_suffix(".jpg")
-        fig.savefig(str(jpg_path), format="jpg", dpi=220, facecolor="white", pil_kwargs={"quality": 93})
-        saved["jpg"] = str(jpg_path)
-    plt.close(fig)
-    return saved
+    return _save_figure_png_jpg(fig, out_path, dpi=220, save_jpg=save_jpg)
 
 
 def save_stage2_f1_curves(
@@ -790,17 +795,13 @@ def save_stage2_f1_curves(
             ax.grid(True, linestyle="--", alpha=0.35)
 
         plt.tight_layout(rect=[0, 0.01, 1, 0.93])
-        c_png = root / "stage2_F1_curves_comparison.png"
-        c_jpg = root / "stage2_F1_curves_comparison.jpg"
-        fig.savefig(str(c_png), dpi=200, facecolor="white")
-        fig.savefig(str(c_jpg), format="jpg", dpi=200, facecolor="white", pil_kwargs={"quality": 93})
-        comparison = {"png": str(c_png), "jpg": str(c_jpg)}
-        if comparison_extra_jpg:
-            ep = Path(comparison_extra_jpg)
-            ep.parent.mkdir(parents=True, exist_ok=True)
-            fig.savefig(str(ep), format="jpg", dpi=200, facecolor="white", pil_kwargs={"quality": 93})
-            comparison["extra_jpg"] = str(ep)
-        plt.close(fig)
+        comparison = _save_figure_png_jpg(
+            fig,
+            root / "stage2_F1_curves_comparison.png",
+            dpi=200,
+            save_jpg=True,
+            extra_jpg=comparison_extra_jpg,
+        )
 
     return {"per_model": per_model, "comparison": comparison}
 

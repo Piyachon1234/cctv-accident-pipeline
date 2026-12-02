@@ -237,6 +237,21 @@ def _union_boxes(
     )
 
 
+def _iter_overlapping_vehicle_pairs(
+    tracks: Sequence[TrackedObject], min_iou: float
+) -> List[Tuple[TrackedObject, TrackedObject, float, Tuple[float, float, float, float]]]:
+    """Return all pairs of vehicle tracks whose bounding boxes overlap above min_iou."""
+    vehicles = [t for t in tracks if t.is_vehicle]
+    pairs: List[Tuple[TrackedObject, TrackedObject, float, Tuple[float, float, float, float]]] = []
+    for i in range(len(vehicles)):
+        for j in range(i + 1, len(vehicles)):
+            ta, tb = vehicles[i], vehicles[j]
+            iou = compute_iou_xyxy(ta.bbox_xyxy, tb.bbox_xyxy)
+            if iou > min_iou:
+                pairs.append((ta, tb, iou, _union_boxes(ta.bbox_xyxy, tb.bbox_xyxy)))
+    return pairs
+
+
 class AccidentRuleEvaluator:
     """Evaluates all four PDF spatiotemporal rules with Bangkok traffic safeguards."""
 
@@ -397,26 +412,19 @@ class AccidentRuleEvaluator:
                     )
                 )
 
-        vehicles = [t for t in tracks if t.is_vehicle]
-        for i in range(len(vehicles)):
-            for j in range(i + 1, len(vehicles)):
-                ta, tb = vehicles[i], vehicles[j]
-                iou = compute_iou_xyxy(ta.bbox_xyxy, tb.bbox_xyxy)
-                if iou <= self.merge_min_iou:
-                    continue
-                union_box = _union_boxes(ta.bbox_xyxy, tb.bbox_xyxy)
-                if ZoneManager.bbox_intersects_polygon(union_box, poly, margin_px=margin):
-                    events.append(
-                        CandidateEvent(
-                            candidate_type="3_left_turn_merge",
-                            bbox_xyxy=union_box,
-                            track_ids=[ta.track_id, tb.track_id],
-                            rule_evidence={
-                                "trigger": "two_vehicle_overlap_in_left_turn_merge_zone",
-                                "iou": round(iou, 4),
-                            },
-                        )
+        for ta, tb, iou, union_box in _iter_overlapping_vehicle_pairs(tracks, self.merge_min_iou):
+            if ZoneManager.bbox_intersects_polygon(union_box, poly, margin_px=margin):
+                events.append(
+                    CandidateEvent(
+                        candidate_type="3_left_turn_merge",
+                        bbox_xyxy=union_box,
+                        track_ids=[ta.track_id, tb.track_id],
+                        rule_evidence={
+                            "trigger": "two_vehicle_overlap_in_left_turn_merge_zone",
+                            "iou": round(iou, 4),
+                        },
                     )
+                )
         return events
 
     def evaluate_red_light_crash(
@@ -437,43 +445,36 @@ class AccidentRuleEvaluator:
         red_active = light_state == "red"
 
         events: List[CandidateEvent] = []
-        vehicles = [t for t in tracks if t.is_vehicle]
 
         # Check intersecting (~90 degree) vehicle pairs inside Intersection_Conflict_Zone
-        for i in range(len(vehicles)):
-            for j in range(i + 1, len(vehicles)):
-                ta, tb = vehicles[i], vehicles[j]
-                iou = compute_iou_xyxy(ta.bbox_xyxy, tb.bbox_xyxy)
-                if iou <= self.merge_min_iou:
-                    continue
-                union_box = _union_boxes(ta.bbox_xyxy, tb.bbox_xyxy)
-                in_intersection = (
-                    ZoneManager.bbox_intersects_polygon(union_box, poly, margin_px=margin)
-                    if poly is not None
-                    else False
-                )
-                ang_diff = angle_diff_deg(ta.angle_deg, tb.angle_deg)
-                is_perpendicular = (
-                    self.red_light_cross_angle_min_deg
-                    <= ang_diff
-                    <= self.red_light_cross_angle_max_deg
-                )
-                if (red_active and (in_intersection or poly is None)) or (
-                    in_intersection and is_perpendicular
-                ):
-                    events.append(
-                        CandidateEvent(
-                            candidate_type="4_red_light_crash",
-                            bbox_xyxy=union_box,
-                            track_ids=[ta.track_id, tb.track_id],
-                            rule_evidence={
-                                "traffic_light_state": light_state,
-                                "in_intersection_zone": in_intersection,
-                                "angle_diff_deg": round(ang_diff, 2),
-                                "iou": round(iou, 4),
-                            },
-                        )
+        for ta, tb, iou, union_box in _iter_overlapping_vehicle_pairs(tracks, self.merge_min_iou):
+            in_intersection = (
+                ZoneManager.bbox_intersects_polygon(union_box, poly, margin_px=margin)
+                if poly is not None
+                else False
+            )
+            ang_diff = angle_diff_deg(ta.angle_deg, tb.angle_deg)
+            is_perpendicular = (
+                self.red_light_cross_angle_min_deg
+                <= ang_diff
+                <= self.red_light_cross_angle_max_deg
+            )
+            if (red_active and (in_intersection or poly is None)) or (
+                in_intersection and is_perpendicular
+            ):
+                events.append(
+                    CandidateEvent(
+                        candidate_type="4_red_light_crash",
+                        bbox_xyxy=union_box,
+                        track_ids=[ta.track_id, tb.track_id],
+                        rule_evidence={
+                            "traffic_light_state": light_state,
+                            "in_intersection_zone": in_intersection,
+                            "angle_diff_deg": round(ang_diff, 2),
+                            "iou": round(iou, 4),
+                        },
                     )
+                )
 
         # Also check explicit Stage 1 accident_impact boxes during red signal
         for imp in impact_detections:

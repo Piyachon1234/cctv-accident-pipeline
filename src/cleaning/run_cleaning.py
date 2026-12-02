@@ -43,6 +43,7 @@ from src.cleaning.roi_generator import auto_generate_camera_rois, generate_qa_co
 from src.cleaning.video_dedup_audit import (
     VideoRecord,
     audit_video_collection,
+    cluster_visually_similar_video_ids,
     deduplicate_images_with_flip_guard,
     detect_compilation_artifacts,
     standardize_video_frames,
@@ -239,6 +240,8 @@ def run_cleaning_pipeline(
         check_horizontal_flip=bool(img_dedup_cfg.get("check_horizontal_flip", True)),
         priority_sources=prio,
         audit_logger=audit,
+        near_dup_dhash_thresh=int(img_dedup_cfg.get("near_dup_dhash_threshold", 4)),
+        near_dup_corr_thresh=float(img_dedup_cfg.get("near_dup_corr_threshold", 0.92)),
     )
 
     fe_cfg = cfg.get("frame_extraction", {})
@@ -421,8 +424,17 @@ def run_cleaning_pipeline(
         rec["accident_class"] = sub_cls
         rec["subtype_label_source"] = sub_src
 
-    # 3.4 Group-aware stratified split
+    # 3.4 Visual scene clustering (prevents near-identical frames from landing in different splits)
+    #     followed by group-aware stratified split
     split_cfg = cfg.get("splitting", {})
+    if bool(split_cfg.get("visual_scene_clustering", True)):
+        cluster_visually_similar_video_ids(
+            manifest,
+            dhash_thresh=int(split_cfg.get("scene_cluster_dhash_threshold", 4)),
+            corr_thresh=float(split_cfg.get("scene_cluster_corr_threshold", 0.85)),
+            check_horizontal_flip=True,
+            audit_logger=audit,
+        )
     splits = group_aware_stratified_split(
         manifest,
         train_ratio=float(split_cfg.get("train_ratio", 0.70)),

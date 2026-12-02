@@ -33,6 +33,8 @@ video_audit:
   image_dedup:
     phash_hamming_threshold: 6
     dhash_hamming_threshold: 6
+    near_dup_dhash_threshold: 4
+    near_dup_corr_threshold: 0.92
     check_horizontal_flip: true
 
 frame_extraction:
@@ -82,6 +84,9 @@ splitting:
   val_ratio: 0.15
   test_ratio: 0.20
   split_group_key: video_id   # Options: video_id, incident_id, camera_id
+  visual_scene_clustering: true
+  scene_cluster_dhash_threshold: 4
+  scene_cluster_corr_threshold: 0.85
   synthetic_train_only: true  # CARLA synthetic clips allowed ONLY in train split
   held_out_sources:
     - thai_cross_domain_test

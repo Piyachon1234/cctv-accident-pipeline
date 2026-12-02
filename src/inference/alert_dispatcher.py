@@ -38,6 +38,7 @@ from src.common.security import (
     ALERT_ID_HEADER,
     SIGNATURE_HEADER,
     TIMESTAMP_HEADER,
+    append_jsonl_secure,
     harden_path,
     redact_paths,
     sign_payload,
@@ -88,6 +89,7 @@ class AlertDispatcher:
         failure_escalation_threshold: int = 3,
         privacy_blur: bool = True,
         privacy_sanitizer: Optional[PrivacySanitizer] = None,
+        model_provenance: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.alerts_log_path = Path(alerts_log_path)
         self.snapshots_dir = Path(snapshots_dir)
@@ -105,6 +107,7 @@ class AlertDispatcher:
         self._privacy_sanitizer: Optional[PrivacySanitizer] = privacy_sanitizer
         self._privacy_lock = threading.Lock()
         self._warned_no_privacy_detector = False
+        self.model_provenance: Dict[str, Any] = dict(model_provenance or {})
 
         self.webhook_secret = webhook_secret or os.environ.get("ALERT_WEBHOOK_SECRET") or None
         self.webhook_url: Optional[str] = None
@@ -320,17 +323,8 @@ class AlertDispatcher:
             self._worker.join(timeout=1.0)
 
     def _append_jsonl(self, path: Path, record: Dict[str, Any]) -> bool:
-        line = json.dumps(record, default=str) + "\n"
         try:
-            with self._file_lock:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                new_file = not path.exists()
-                with path.open("a", encoding="utf-8") as f:
-                    f.write(line)
-                    f.flush()
-                    os.fsync(f.fileno())
-                if new_file:
-                    harden_path(path, 0o600)
+            append_jsonl_secure(path, record, lock=self._file_lock)
             return True
         except OSError:
             self._inc("persist_errors")
@@ -556,6 +550,7 @@ class AlertDispatcher:
             "track_ids": [int(t) for t in (track_ids or [])],
             "rule_evidence": rule_evidence or {},
             "stage2_probabilities": stage2_probabilities or {},
+            "model_provenance": dict(self.model_provenance),
         }
 
         # Persist first; if the disk is failing the alert must STILL be delivered below.

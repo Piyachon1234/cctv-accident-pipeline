@@ -39,8 +39,10 @@ from src.common.constants import (
     VEHICLE_CLASS_IDS,
     select_device,
 )
+from src.common.provenance import summarize_checkpoint_provenance
 from src.common.security import validate_camera_id
 from src.inference.alert_dispatcher import AlertDispatcher
+from src.inference.email_notifier import EmailAlertNotifier
 from src.inference.health import HealthMonitor
 from src.inference.roi_rules import (
     AccidentRuleEvaluator,
@@ -72,6 +74,8 @@ class Stage2Verifier:
         self.resize_mode = resize_mode
         self.device = select_device(device)
         self.custom_predictor = custom_predictor
+        self.checkpoint_path = str(checkpoint_path) if checkpoint_path is not None else None
+        self.provenance: Dict[str, Any] = {}
         self.temperature = 1.0
         self.class_names = list(STAGE2_CLASS_NAMES)
         self.per_class_thresholds: Dict[str, float] = {}
@@ -99,6 +103,8 @@ class Stage2Verifier:
                 self.per_class_thresholds = _sanitize_thresholds(
                     ckpt.get("per_class_thresholds", {}), str(checkpoint_path)
                 )
+                if isinstance(ckpt.get("provenance"), dict):
+                    self.provenance = dict(ckpt["provenance"])
                 self.model = build_stage2_model(
                     self.model_name,
                     num_classes=len(self.class_names),
@@ -464,6 +470,20 @@ class AccidentDetectionPipeline:
         self.zone_manager = ZoneManager(zones_path)
         self.roi_masks_dir = Path(roi_masks_dir)
         self.alert_dispatcher = alert_dispatcher or AlertDispatcher()
+        if not self.alert_dispatcher.model_provenance:
+            prov: Dict[str, Any] = {}
+            s1_stamp = summarize_checkpoint_provenance(getattr(detector, "weights_path", None))
+            if s1_stamp:
+                prov["stage1"] = s1_stamp
+            s2_stamp = summarize_checkpoint_provenance(getattr(verifier, "checkpoint_path", None))
+            if s2_stamp:
+                s2_stamp["model_name"] = getattr(verifier, "model_name", None)
+                ver_prov = getattr(verifier, "provenance", None)
+                if isinstance(ver_prov, dict) and ver_prov.get("dataset_digest_sha256"):
+                    s2_stamp["dataset_digest_sha256"] = ver_prov["dataset_digest_sha256"]
+                prov["stage2"] = s2_stamp
+            if prov:
+                self.alert_dispatcher.model_provenance = prov
         self.health = health_monitor or HealthMonitor(self.alert_dispatcher)
         self.save_evidence_clips = bool(save_evidence_clips)
         self.default_tau = float(confidence_threshold)
@@ -828,6 +848,45 @@ def main() -> None:  # pragma: no cover - CLI wrapper
     )
     parser.add_argument("--allow-insecure-webhook", action="store_true")
     parser.add_argument("--allow-private-webhook", action="store_true")
+    parser.add_argument(
+        "--email-to",
+        default=os.environ.get("ALERT_EMAIL_TO"),
+        help="Comma-separated recipient email(s) (env ALERT_EMAIL_TO). Password: env ALERT_SMTP_PASSWORD",
+    )
+    parser.add_argument(
+        "--smtp-host",
+        default=os.environ.get("ALERT_SMTP_HOST"),
+        help="SMTP server hostname (env ALERT_SMTP_HOST, e.g. smtp.gmail.com)",
+    )
+    parser.add_argument(
+        "--smtp-port",
+        type=int,
+        default=int(os.environ.get("ALERT_SMTP_PORT", "587")),
+        help="SMTP port (587=STARTTLS, 465=SSL; env ALERT_SMTP_PORT)",
+    )
+    parser.add_argument(
+        "--smtp-user",
+        default=os.environ.get("ALERT_SMTP_USER"),
+        help="SMTP login username (env ALERT_SMTP_USER)",
+    )
+    parser.add_argument(
+        "--email-from",
+        default=os.environ.get("ALERT_EMAIL_FROM"),
+        help="Sender email address (env ALERT_EMAIL_FROM; defaults to --smtp-user)",
+    )
+    parser.add_argument(
+        "--email-min-severity",
+        choices=["low", "medium", "high", "critical"],
+        default="medium",
+        help="Minimum severity level to send email alerts",
+    )
+    parser.add_argument(
+        "--email-no-attachment",
+        action="store_true",
+        help="Send text/HTML alert emails without attaching the blurred snapshot JPEG",
+    )
+    parser.add_argument("--allow-insecure-smtp", action="store_true")
+    parser.add_argument("--allow-private-smtp", action="store_true")
     parser.add_argument("--save-evidence-clips", action="store_true")
     parser.add_argument(
         "--no-privacy-blur",
@@ -858,10 +917,27 @@ def main() -> None:  # pragma: no cover - CLI wrapper
         if args.face_model and not args.no_privacy_blur
         else None
     )
+    notifiers: List[Callable[[Dict[str, Any]], None]] = []
+    email_notifier = EmailAlertNotifier.from_env(
+        smtp_host=args.smtp_host,
+        to_addrs=args.email_to,
+        from_addr=args.email_from,
+        smtp_port=args.smtp_port,
+        smtp_user=args.smtp_user,
+        allow_insecure_smtp=args.allow_insecure_smtp,
+        allow_private_smtp=args.allow_private_smtp,
+        attach_snapshot=not args.email_no_attachment,
+        require_privacy_blurred_attachment=not args.no_privacy_blur,
+        min_severity=args.email_min_severity,
+    )
+    if email_notifier is not None:
+        notifiers.append(email_notifier)
+
     dispatcher = AlertDispatcher(
         webhook_url=args.webhook_url,
         allow_insecure_webhook=args.allow_insecure_webhook,
         allow_private_webhook=args.allow_private_webhook,
+        notifiers=notifiers,
         privacy_blur=not args.no_privacy_blur,
         privacy_sanitizer=sanitizer,
     )
@@ -885,6 +961,8 @@ def main() -> None:  # pragma: no cover - CLI wrapper
         out = pipe.process_video(args.source, camera_id=args.camera_id)
     finally:
         dispatcher.close()
+    if email_notifier is not None:
+        out["email_stats"] = email_notifier.stats()
     print(json.dumps(out, indent=2))
 
 

@@ -16,18 +16,29 @@ import torchvision.transforms as T
 from src.common.logging_utils import load_yaml_config
 from src.training.losses import (
     FocalLoss,
+    LogitAdjustedLoss,
     TemperatureScaler,
     compute_class_weights,
     compute_ece,
     tune_per_class_thresholds,
 )
+from src.training.cv_tune import (
+    CropRecord,
+    assemble_fold_samples,
+    fit_ensemble_weights_oof,
+    fit_oof_prior_offsets_nested,
+    make_stratified_group_folds,
+)
 from src.training.train_classifier import (
     MODEL_SPECS,
+    ModelEMA,
     assert_no_horizontal_flip,
     build_stage2_model,
     build_stage2_transforms,
+    mixup_batch,
     set_frozen_batchnorm_eval,
     train_classifier,
+    train_classifier_on_samples,
 )
 from src.training.train_yolo26m import (
     build_yolo_train_args,
@@ -208,3 +219,100 @@ def test_losses_calibration_and_mini_training_loop(tmp_path: Path) -> None:
     assert Path(summary["checkpoint_path"]).exists()
     assert summary["img_size"] == 224
     assert summary["normalization"] == "ImageNet"
+
+
+def test_cv_tuning_losses_ema_mixup_and_zero_leakage_folds(tmp_path: Path) -> None:
+    # 1. LogitAdjustedLoss works on hard and soft Mixup targets
+    la = LogitAdjustedLoss([0.6, 0.1, 0.1, 0.15, 0.05], tau=0.5, label_smoothing=0.05, focal_gamma=1.0)
+    logits = torch.randn(8, 5, requires_grad=True)
+    hard_t = torch.tensor([0, 1, 2, 3, 4, 0, 1, 3])
+    loss_hard = la(logits, hard_t)
+    loss_hard.backward()
+    assert torch.isfinite(loss_hard)
+
+    x_mix, y_mix = mixup_batch(torch.randn(8, 3, 16, 16), hard_t, num_classes=5, alpha=0.3)
+    assert y_mix.shape == (8, 5)
+    loss_soft = la(torch.randn(8, 5, requires_grad=True), y_mix)
+    assert torch.isfinite(loss_soft)
+
+    # 2. Affine degrees > 5.0 must be rejected (CCTV orientation guard)
+    with pytest.raises(ValueError, match="affine_degrees"):
+        build_stage2_transforms(
+            "shufflenet_v2_x2_0", is_train=True, config={"shared": {"affine_degrees": 12.0}}
+        )
+
+    # 3. StratifiedGroupKFold + ctx40 fold isolation guarantees zero video leakage
+    pool = []
+    ctx40_by_vid = {}
+    for vid_idx in range(25):
+        cls_idx = vid_idx % 5
+        vid = f"vid_{vid_idx:02d}"
+        for k in range(2):
+            p = tmp_path / f"{vid}_{k}.jpg"
+            pool.append(CropRecord(str(p), cls_idx, vid, "train"))
+        ctx40_by_vid[vid] = [(str(tmp_path / f"ctx40_{vid}.jpg"), cls_idx)]
+
+    folds = make_stratified_group_folds(pool, n_splits=5, seed=42)
+    assert len(folds) == 5
+    for tr_idx, va_idx in folds:
+        tr_vids = {pool[i].video_id for i in tr_idx}
+        va_vids = {pool[i].video_id for i in va_idx}
+        assert not (tr_vids & va_vids)
+        tr_s, va_s = assemble_fold_samples(pool, tr_idx, va_idx, aux_mode="ctx40_only", ctx40_by_video=ctx40_by_vid)
+        tr_paths = {p for p, _ in tr_s}
+        for v in va_vids:
+            assert str(tmp_path / f"ctx40_{v}.jpg") not in tr_paths
+
+    # 4. Mini train_classifier_on_samples with LogitAdjusted + Mixup + EMA + head dropout
+    classes = [
+        "0_normal_traffic",
+        "1_rear_end",
+        "2_curve_runoff",
+        "3_left_turn_merge",
+        "4_red_light_crash",
+    ]
+    rng = np.random.default_rng(7)
+    samples = []
+    for c_idx in range(5):
+        for k in range(3):
+            img = rng.integers(0, 255, size=(64, 64, 3), dtype=np.uint8)
+            img[:, :, c_idx % 3] = 230
+            fp = tmp_path / f"c{c_idx}_{k}.jpg"
+            cv2.imwrite(str(fp), img)
+            samples.append((str(fp), c_idx))
+
+    ckpt_p = tmp_path / "fold0.pt"
+    out = train_classifier_on_samples(
+        model_name="shufflenet_v2_x2_0",
+        train_samples=samples[:10],
+        val_samples=samples[10:],
+        class_names=classes,
+        pretrained=False,
+        epochs=2,
+        batch_size=4,
+        loss_type="logit_adjusted",
+        logit_adj_tau=0.5,
+        mixup_alpha=0.2,
+        ema_decay=0.99,
+        head_dropout_p=0.2,
+        device="cpu",
+        save_checkpoint_path=ckpt_p,
+    )
+    assert ckpt_p.exists()
+    assert out["val_logits"].shape == (5, 5)
+    # Saved checkpoint must load cleanly into Stage2Verifier (strict state_dict keys)
+    from src.inference.pipeline import Stage2Verifier
+
+    ver = Stage2Verifier(checkpoint_path=ckpt_p, device="cpu")
+    probs = ver.predict_probs(np.zeros((64, 64, 3), dtype=np.uint8))
+    assert abs(sum(probs.values()) - 1.0) < 1e-4
+
+    # 5. OOF ensemble weight + nested prior offset helper smoke check
+    fake_p1 = np.full((50, 5), 0.1)
+    y_fake = np.repeat(np.arange(5), 10)
+    fake_p1[np.arange(50), y_fake] = 0.6
+    w = fit_ensemble_weights_oof([fake_p1, fake_p1], y_fake)
+    assert len(w) == 2 and abs(sum(w) - 1.0) < 1e-4
+    off = fit_oof_prior_offsets_nested(fake_p1, y_fake, np.tile(np.arange(5), 10))
+    assert len(off["offsets"]) == 5
+

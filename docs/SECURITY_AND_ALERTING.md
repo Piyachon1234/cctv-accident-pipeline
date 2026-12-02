@@ -35,6 +35,7 @@ Audit of the two-stage CCTV accident pipeline (inference, alerting, data acquisi
 | Info leak | Local filesystem paths reduced to basenames in webhook payloads |
 | World-readable evidence (faces/plates) | Snapshots/clips/logs created `0600`, snapshot dir `0700` |
 | Unblurred faces & plates in alert exports | Runtime privacy blur ON by default in `AlertDispatcher` (blurs vehicle plate & rider/cabin bands + optional YuNet ONNX / custom detector BEFORE drawing alert boxes; applies to both snapshots and evidence clips without affecting Stage 1/2 inference) |
+| SMTP header injection / SSRF / credential leak / unsafe email attachments | `EmailAlertNotifier` (`src/inference/email_notifier.py`): TLS (STARTTLS 587 / SSL 465) required by default, SMTP host SSRF guard, strict email + header CR/LF validation, HTML XSS escaping, password env-only (`ALERT_SMTP_PASSWORD`, never logged/repr'd), PDPA `privacy_blurred=True` + snapshot directory containment check on attachments |
 
 ## 3. Alert system upgrades
 
@@ -63,6 +64,31 @@ ok = verify_signature(SECRET, request.headers["X-Alert-Timestamp"], request.body
 ```
 
 Deduplicate on `X-Alert-Id` at the receiver (delivery is at-least-once).
+
+### SMTP Email Alerting (`src/inference/email_notifier.py`)
+
+Supports Gmail (App Password), Outlook/Office 365, KU Mail, or any TLS-enabled SMTP server:
+
+```bash
+export ALERT_SMTP_HOST="smtp.gmail.com"
+export ALERT_SMTP_PORT="587"
+export ALERT_SMTP_USER="your.email@gmail.com"
+export ALERT_SMTP_PASSWORD="your-16-char-app-password"   # env-only, never pass via CLI
+export ALERT_EMAIL_TO="operator@example.com"
+
+# 1) Quick verification test email
+python -m src.inference.email_notifier --test
+
+# 2) Run CCTV pipeline with live email alerts + privacy-blurred JPEG attachment
+python -m src.inference.pipeline \
+    --source path/to/cctv.mp4 \
+    --camera-id bma_intersection_01 \
+    --stage1-weights logs/stage1_yolo26m/yolo26m_6class_640/weights/best.pt \
+    --stage2-ckpt logs/stage2_classifiers_v5_cv/shufflenet_v2_x2_0/shufflenet_v2_x2_0_best.pt \
+    --email-min-severity high
+```
+
+Failed email deliveries are logged (redacted, without credentials) to `logs/email_alerts_dead_letter.jsonl` (`0600`).
 
 ## 4. Resolved data hygiene & remaining items (need your decision)
 
