@@ -513,11 +513,10 @@ def leak_free_group_split(
             ("train", "val", "test"),
             key=lambda s: (
                 sum(
-                    ((split_cls[s][c] + cnt) / max(1.0, cls_totals[c] * r_ratio) - 1.0) ** 2
+                    (split_cls[s][c] + cnt) / max(1.0, cls_totals[c] * ratios[("train", "val", "test").index(s)])
                     for c, cnt in g_cls.items()
-                    for r_ratio in [ratios[("train", "val", "test").index(s)]]
-                )
-                + 0.5 * ((split_sizes[s] + len(grp_recs)) / max(1.0, targets[s]) - 1.0) ** 2
+                ) / max(1, len(g_cls))
+                + 0.5 * ((split_sizes[s] + len(grp_recs)) / max(1.0, targets[s]))
             ),
         )
         for r in grp_recs:
