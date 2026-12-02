@@ -10,7 +10,8 @@ __pycache__/
 *.key
 data/
 logs/
+models/
+models.nosync/
 runs/
 *.pt
 *.pth
-!weights/.gitkeep
