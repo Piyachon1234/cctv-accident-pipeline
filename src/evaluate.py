@@ -153,8 +153,8 @@ def generate_pdf_report(
         ax_t.set_title("Stage 2 Held-Out Test Comparison (All Architectures vs 3-Arch Meta-Stacker)", loc="left", fontsize=11.5, fontweight="bold", pad=8)
         cols = ["Model", "Accuracy", "Macro-F1", "Weighted-F1", "ROC-AUC (Acc)", "ROC-AUC (Macro)", "PR-AUC", "FAR", "ECE"]
         rows = [[MODEL_LABELS.get(n, n), f"{s2[n]['full_test']['accuracy']:.2%}", f"{s2[n]['full_test']['macro_f1']:.4f}", f"{s2[n]['full_test']['weighted_f1']:.4f}", f"{s2[n]['full_test'].get('roc_auc_accident', 0):.4f}", f"{s2[n]['full_test'].get('roc_auc_macro', 0):.4f}", f"{s2[n]['full_test']['pr_auc_accident']:.4f}", f"{s2[n]['full_test']['false_alarm_rate_normal']:.2%}", f"{s2[n]['full_test']['ece']:.4f}"] for n in names]
-        tbl = ax_t.table(cellText=rows, colLabels=cols, loc="center", cellLoc="center")
-        tbl.auto_set_font_size(False); tbl.set_fontsize(8.8); tbl.scale(1.0, 1.85)
+        tbl = ax_t.table(cellText=rows, colLabels=cols, colWidths=[0.19, 0.09, 0.09, 0.11, 0.12, 0.13, 0.09, 0.09, 0.09], loc="center", cellLoc="center")
+        tbl.auto_set_font_size(False); tbl.set_fontsize(8.5); tbl.scale(1.0, 1.85)
         for (r_i, _), cell in tbl.get_celld().items():
             cell.set_edgecolor("#CBD5E1")
             if r_i == 0:
