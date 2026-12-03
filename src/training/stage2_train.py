@@ -218,7 +218,8 @@ def _train_effnet_fold(
     seed: int = 42,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     seed_everything(seed + fold_idx * 31)
-    use_bf16 = device in ("mps", "cuda")
+    use_bf16 = device == "cuda"
+    print(f"[EffNet-B7 F{fold_idx}] Starting {epochs} epochs on {device} (train={len(train_samples)}, val={len(val_samples)})...", flush=True)
     tf_tr = build_stage2_transforms("efficientnet_b7", is_train=True, vram_saving=True)
     tf_ev = build_stage2_transforms("efficientnet_b7", is_train=False, vram_saving=True)
     y_tr = [y for _, y in train_samples]
@@ -533,6 +534,7 @@ def train_stage2_cross_model(
 
     samples, groups = load_stage2_pool_with_groups(data_dir, prov_path, splits=("train", "val"))
     labels = np.array([y for _, y in samples], dtype=int)
+    print(f"[Stage 2] Pool={len(samples)} crops across {len(set(groups))} video groups on device={dev}", flush=True)
     sgkf = StratifiedGroupKFold(n_splits=3)
 
     oof_eff = np.zeros((len(samples), len(STAGE2_CLASS_NAMES)), dtype=np.float32)

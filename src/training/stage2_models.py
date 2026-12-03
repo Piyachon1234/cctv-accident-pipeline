@@ -200,7 +200,7 @@ def build_stage2_model(
         model = tv_models.shufflenet_v2_x2_0(weights=w)
         for p in model.parameters():
             p.requires_grad = False
-        for mod in (model.stage4, model.conv5):
+        for mod in (model.stage3, model.stage4, model.conv5):
             for p in mod.parameters():
                 p.requires_grad = True
         in_f = model.fc.in_features
@@ -212,7 +212,7 @@ def build_stage2_model(
         model = tv_models.efficientnet_b7(weights=w)
         for p in model.parameters():
             p.requires_grad = False
-        for layer in list(model.features)[6:]:
+        for layer in list(model.features)[7:]:
             for p in layer.parameters():
                 p.requires_grad = True
         in_f = model.classifier[1].in_features
@@ -223,7 +223,7 @@ def build_stage2_model(
     model = timm.create_model("nasnetalarge", pretrained=pretrained, num_classes=num_classes, drop_rate=dropout)
     for p in model.parameters():
         p.requires_grad = False
-    unfreeze_prefixes = ("cell_15", "cell_16", "cell_17", "last_linear", "head")
+    unfreeze_prefixes = ("cell_16", "cell_17", "last_linear", "head")
     for n, p in model.named_parameters():
         if any(n.startswith(pref) for pref in unfreeze_prefixes):
             p.requires_grad = True
