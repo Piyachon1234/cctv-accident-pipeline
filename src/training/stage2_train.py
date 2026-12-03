@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gc
 import json
 import time
 from pathlib import Path
@@ -36,6 +37,14 @@ from src.training.stage2_models import (
     set_frozen_batchnorm_eval,
     tune_per_class_thresholds,
 )
+
+
+def _clear_device_cache(device: str) -> None:
+    gc.collect()
+    if device == "mps":
+        torch.mps.empty_cache()
+    elif device == "cuda":
+        torch.cuda.empty_cache()
 
 
 def _amp_ctx(device: str, use_bf16: bool) -> Any:
@@ -539,6 +548,7 @@ def train_stage2_cross_model(
     batch_size: int = 32,
     device: Optional[str] = None,
     seed: int = 42,
+    resume: bool = False,
 ) -> Dict[str, Any]:
     """Train 3-fold EffNet-B7 -> 3-fold Cross-Model DML (ShuffleNetV2 <-> NASNet-A) -> Meta-Stacker."""
     t_start = time.perf_counter()
@@ -557,6 +567,13 @@ def train_stage2_cross_model(
     fold_logs: List[Dict[str, Any]] = []
     ckpts: Dict[str, List[str]] = {"efficientnet_b7": [], "shufflenet_v2_dml": [], "nasnetalarge_dml": []}
 
+    def _reload_oof(ckpt_p: Path, va_s: List[Tuple[str, int]], fold_i: int) -> Tuple[np.ndarray, Dict[str, Any]]:
+        ckpt = torch.load(ckpt_p, map_location="cpu", weights_only=True)
+        z = predict_logits_from_ckpt(ckpt_p, va_s, dev, batch_size=64, scale_temp=False)
+        _clear_device_cache(dev)
+        meta = {"fold": fold_i, "checkpoint": str(ckpt_p), "temperature": float(ckpt.get("temperature", 1.0)), **(ckpt.get("best_metrics") or {})}
+        return z, meta
+
     for fi, (tr_idx, va_idx) in enumerate(sgkf.split(np.zeros(len(samples)), labels, groups)):
         tr_s = [samples[i] for i in tr_idx]
         va_s = [samples[i] for i in va_idx]
@@ -566,8 +583,21 @@ def train_stage2_cross_model(
         shuf_p = m_dir / f"shufflenet_v2_dml_fold{fi}.pt"
         nas_p = m_dir / f"nasnetalarge_dml_fold{fi}.pt"
 
-        eff_z, eff_meta = _train_effnet_fold(fi, tr_s, va_s, eff_p, dev, epochs=effnet_epochs, batch_size=batch_size, seed=seed)
-        dml_res = _train_dml_fold(fi, tr_s, va_s, eff_p, shuf_p, nas_p, dev, dml_epochs=dml_epochs, polish_epochs=polish_epochs, batch_size=batch_size, seed=seed)
+        if resume and eff_p.exists():
+            print(f"[Stage 2 F{fi}] Resuming cached {eff_p.name}...", flush=True)
+            eff_z, eff_meta = _reload_oof(eff_p, va_s, fi)
+        else:
+            eff_z, eff_meta = _train_effnet_fold(fi, tr_s, va_s, eff_p, dev, epochs=effnet_epochs, batch_size=batch_size, seed=seed)
+            _clear_device_cache(dev)
+
+        if resume and shuf_p.exists() and nas_p.exists():
+            print(f"[Stage 2 F{fi}] Resuming cached {shuf_p.name} & {nas_p.name}...", flush=True)
+            shuf_z, shuf_meta = _reload_oof(shuf_p, va_s, fi)
+            nas_z, nas_meta = _reload_oof(nas_p, va_s, fi)
+            dml_res = {"shuf_logits": shuf_z, "nas_logits": nas_z, "shuf_meta": shuf_meta, "nas_meta": nas_meta}
+        else:
+            dml_res = _train_dml_fold(fi, tr_s, va_s, eff_p, shuf_p, nas_p, dev, dml_epochs=dml_epochs, polish_epochs=polish_epochs, batch_size=batch_size, seed=seed)
+            _clear_device_cache(dev)
 
         oof_eff[va_idx] = eff_z
         oof_shuf[va_idx] = dml_res["shuf_logits"]
@@ -611,11 +641,13 @@ def main() -> None:  # pragma: no cover
     p.add_argument("--polish-epochs", type=int, default=3)
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--device", default=None)
+    p.add_argument("--resume", action="store_true")
     args = p.parse_args()
     print(json.dumps(train_stage2_cross_model(
         args.data_dir, args.prov_path, args.models_dir,
         effnet_epochs=args.effnet_epochs, dml_epochs=args.dml_epochs,
         polish_epochs=args.polish_epochs, batch_size=args.batch_size, device=args.device,
+        resume=args.resume,
     ), indent=2))
 
 
