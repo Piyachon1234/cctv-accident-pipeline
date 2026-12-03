@@ -220,8 +220,8 @@ def generate_presentation_suite(
     for i, nm in enumerate(names):
         vals = [s2[nm]["full_test"].get(k, 0.0) for _, k in m_keys]
         a2.bar(xm + (i - (len(names) - 1) / 2.0) * bw2, vals, bw2, label=labels_m[i], color=COLORS[i % len(COLORS)])
-    a2.set_xticks(xm); a2.set_xticklabels([lbl for lbl, _ in m_keys], fontsize=8.5); a2.set_ylim(0, 1.12); a2.set_ylabel("Score")
-    a2.set_title("Overall Evaluation Scorecard (Held-Out Test)", fontweight="bold"); a2.legend(fontsize=8, loc="lower right"); a2.grid(axis="y", ls="--", alpha=0.35)
+    a2.set_xticks(xm); a2.set_xticklabels([lbl for lbl, _ in m_keys], fontsize=8.5); a2.set_ylim(0, 1.18); a2.set_ylabel("Score")
+    a2.set_title("Overall Evaluation Scorecard (Held-Out Test)", fontweight="bold"); a2.legend(fontsize=8, loc="upper center", ncol=2); a2.grid(axis="y", ls="--", alpha=0.35)
     figs.append(("Per-Class F1 & Full Evaluation Scorecard", _save(fig, "03_f1_and_eval_scorecard")))
 
     # Fig 4: Confusion Matrix, Calibration Reliability Diagram & FAR
@@ -248,7 +248,8 @@ def generate_presentation_suite(
     bars = a3.bar(range(len(names)), fars, color=COLORS[3]); a3.axhline(2.0, color="#111", ls="--", lw=1.2, label="2.0% Target")
     for b, v in zip(bars, fars):
         a3.text(b.get_x() + b.get_width() / 2, v + 0.06, f"{v:.2f}%", ha="center", fontsize=8.5, fontweight="bold")
-    a3.set_xticks(range(len(names))); a3.set_xticklabels(labels_m, rotation=20, ha="right", fontsize=8); a3.set_ylabel("FAR (%)"); a3.set_title("Normal-Traffic False Alarm Rate", fontweight="bold"); a3.legend(fontsize=8); a3.grid(axis="y", ls="--", alpha=0.35)
+    a3.set_xticks(range(len(names))); a3.set_xticklabels(labels_m, rotation=20, ha="right", fontsize=8); a3.set_ylim(0, max(2.45, max(fars) + 0.45)); a3.set_ylabel("FAR (%)"); a3.set_title("Normal-Traffic False Alarm Rate", fontweight="bold"); a3.legend(fontsize=8, loc="upper right"); a3.grid(axis="y", ls="--", alpha=0.35)
+    fig.subplots_adjust(wspace=0.34)
     figs.append(("Confusion Matrix, Calibration & False Alarm Rate", _save(fig, "04_confusion_calibration_far")))
 
     # Fig 5: Stage 1 YOLO26m Curves + Held-Out Test & Zero-Leakage Splits
