@@ -25,7 +25,7 @@ models/
 | `src/train.py` | Unified Stage 1 + Stage 2 3-fold Cross-Model DML (`EffNet-B7` + `ShuffleNetV2 ↔ NASNet-A`) & Nested-CV Meta-Stacker CLI |
 | `src/alerts.py` | Rate-limited `0600` snapshots/JSONL, HMAC-SHA256 webhooks, and STARTTLS/SMTPS email alerting with JPEG attachment |
 | `src/infer.py` | IoU tracker, 4 Thailand LHT ROI rules, Stage 1 + Stage 2 ensemble verifier & real-time video/RTSP CLI |
-| `src/evaluate.py` | Held-out test evaluation, confusion matrix & F1 curve plots, and 300-DPI professor presentation HTML deck |
+| `src/evaluate.py` | Held-out test evaluation & single multi-page PDF report (`logs/evaluation_report.pdf`: ROC, PR, F1, Calibration, Stage 1) |
 
 ## Quick Commands
 
@@ -39,9 +39,9 @@ python -m src.data
 python -m src.train --stage1 --epochs 10 --device mps
 python -m src.train --stage2 --effnet-epochs 8 --dml-epochs 5 --polish-epochs 3 --device mps
 
-# 3. Evaluate on held-out test split & build professor presentation deck
+# 3. Evaluate on held-out test split & export single PDF report
 python -m src.evaluate --device mps
-python -m src.evaluate --viz-only
+python -m src.evaluate --pdf-only
 
 # 4. Build / verify cryptographic provenance & zero visual leakage
 python -m src.common --build
