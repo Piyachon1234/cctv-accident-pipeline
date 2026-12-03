@@ -71,8 +71,8 @@ def test_dual_view_dataset_and_dml_gradient_isolation(tmp_path: Path) -> None:
     teacher = np.random.randn(4, 5).astype(np.float32)
     ds = DualViewTeacherDataset(
         samples,
-        build_stage2_transforms("shufflenet_v2_x2_0", True),
-        build_stage2_transforms("nasnetalarge", True),
+        build_stage2_transforms("shufflenet_v2_x2_0", is_train=False),
+        build_stage2_transforms("nasnetalarge", is_train=False),
         teacher,
     )
     xa, xb, y, zt = ds[1]
