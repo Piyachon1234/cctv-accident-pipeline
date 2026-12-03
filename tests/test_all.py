@@ -194,9 +194,10 @@ def test_evaluation_and_presentation_deck(tmp_path: Path) -> None:
     y = np.array([0, 0, 0, 1, 2, 3, 4])
     pr = np.eye(5)[y] * 0.9 + 0.02; pr /= pr.sum(1, keepdims=True)
     m = compute_metrics(y, pr)
-    assert m["accuracy"] == 1.0 and m["macro_f1"] == 1.0 and m["false_alarm_rate_normal"] == 0.0
+    assert m["accuracy"] == 1.0 and m["macro_f1"] == 1.0 and m["roc_auc_accident"] == 1.0 and m["false_alarm_rate_normal"] == 0.0
     assert all(Path(p).exists() for p in save_plots(y, pr, m, tmp_path).values())
-    ep = tmp_path / "eval.json"
+    ep, npz_p = tmp_path / "eval.json", tmp_path / "preds.npz"
+    np.savez_compressed(npz_p, y_true=y, probs_meta_stacker_ensemble=pr)
     ep.write_text(json.dumps({"stage1_test": {"precision": 0.7, "recall": 0.7, "f1": 0.7, "map50": 0.75, "map50_95": 0.55}, "visual_leakage_audit": {"exact_sha256_cross_split_duplicates": 0, "near_dup_test_frames_vs_train_val": 0, "near_identical_corr92_count": 0}, "stage2_test": {"meta_stacker_ensemble": {"full_test": m}}}), encoding="utf-8")
-    res = generate_presentation_suite(ep, tmp_path / "none.json", tmp_path / "deck")
-    assert Path(res["html"]).exists() and len(res["figures"]) == 4
+    res = generate_presentation_suite(ep, tmp_path / "none.json", npz_p, tmp_path / "no.csv", tmp_path / "deck")
+    assert Path(res["html"]).exists() and len(res["figures"]) == 5
