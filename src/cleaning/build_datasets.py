@@ -117,14 +117,19 @@ def rebuild_leak_free_datasets(
     dhash_thresh: int = 4,
     corr_thresh: float = 0.85,
     seed: int = 42,
+    preserve_splits: bool = False,
 ) -> Dict[str, Any]:
     """Re-cluster visually near-duplicate frames, re-split with zero leakage, and rebuild Stage 1 + Stage 2."""
     records = [r for r in load_jsonl(manifest_path) if Path(str(r.get("image_path", ""))).exists()]
-    cluster_stats = cluster_visually_similar_video_ids(
-        records, dhash_thresh=dhash_thresh, corr_thresh=corr_thresh, check_horizontal_flip=True
-    )
-    split_map = leak_free_group_split(records, ratios=(0.70, 0.15, 0.15), seed=seed)
-    all_records = split_map["train"] + split_map["val"] + split_map["test"]
+    if preserve_splits:
+        cluster_stats = {"preserved_existing_splits": True, "records_checked": len(records)}
+        all_records = records
+    else:
+        cluster_stats = cluster_visually_similar_video_ids(
+            records, dhash_thresh=dhash_thresh, corr_thresh=corr_thresh, check_horizontal_flip=True
+        )
+        split_map = leak_free_group_split(records, ratios=(0.70, 0.15, 0.15), seed=seed)
+        all_records = split_map["train"] + split_map["val"] + split_map["test"]
 
     # Reset Stage 1 and Stage 2 directories cleanly
     s1_root, s2_root = Path(stage1_dir), Path(stage2_dir)
@@ -234,8 +239,11 @@ def main() -> None:  # pragma: no cover
     p.add_argument("--stage1-dir", default="data/stage1_yolo")
     p.add_argument("--stage2-dir", default="data/stage2_crops")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--preserve-splits", action="store_true")
     args = p.parse_args()
-    print(json.dumps(rebuild_leak_free_datasets(args.manifest, args.stage1_dir, args.stage2_dir, seed=args.seed), indent=2))
+    print(json.dumps(rebuild_leak_free_datasets(
+        args.manifest, args.stage1_dir, args.stage2_dir, seed=args.seed, preserve_splits=args.preserve_splits
+    ), indent=2))
 
 
 if __name__ == "__main__":  # pragma: no cover

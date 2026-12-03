@@ -183,14 +183,28 @@ def load_stage2_pool_with_groups(
     prov_path: str | Path = "data/cleaned/stage2_crops_provenance.jsonl",
     splits: Sequence[str] = ("train", "val"),
 ) -> Tuple[List[Tuple[str, int]], List[str]]:
-    """Load Stage 2 crops and exact video_id groups from provenance JSONL (never touches test/)."""
-    vid_by_name: Dict[str, str] = {}
-    for rec in load_jsonl(prov_path):
-        cp = Path(str(rec.get("crop_path", "")))
-        vid_by_name[cp.name] = str(rec.get("video_id", cp.stem))
+    """Load verified Stage 2 crops and exact video_id groups strictly from provenance JSONL."""
+    cls_to_idx = {c: i for i, c in enumerate(STAGE2_CLASS_NAMES)}
+    split_set = set(splits)
+    prov_recs = load_jsonl(prov_path)
+    if prov_recs:
+        samples: List[Tuple[str, int]] = []
+        groups: List[str] = []
+        for rec in prov_recs:
+            sp = str(rec.get("split", ""))
+            cls_name = str(rec.get("class_name", ""))
+            if sp not in split_set or cls_name not in cls_to_idx:
+                continue
+            cp = Path(str(rec.get("crop_path", "")))
+            if not cp.exists():
+                cp = Path(data_dir) / sp / cls_name / cp.name
+            if cp.exists():
+                samples.append((str(cp), cls_to_idx[cls_name]))
+                groups.append(str(rec.get("video_id", cp.stem)))
+        if samples:
+            return samples, groups
 
-    samples: List[Tuple[str, int]] = []
-    groups: List[str] = []
+    samples, groups = [], []
     for sp in splits:
         for c_idx, cls_name in enumerate(STAGE2_CLASS_NAMES):
             c_dir = Path(data_dir) / sp / cls_name
@@ -198,7 +212,7 @@ def load_stage2_pool_with_groups(
                 continue
             for img_p in sorted(c_dir.glob("*.jpg")):
                 samples.append((str(img_p), c_idx))
-                groups.append(vid_by_name.get(img_p.name, img_p.stem.rsplit("_c", 1)[0]))
+                groups.append(img_p.stem.rsplit("_c", 1)[0])
     return samples, groups
 
 
