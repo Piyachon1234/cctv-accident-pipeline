@@ -1,58 +1,40 @@
-# Two-Stage CCTV Traffic Accident Detection Pipeline (Thailand LHT)
+# CCTV Road Accident Detection & Email Alert (Simple Master's IS Version)
 
-Ultra-compact, zero-leakage two-stage CCTV accident detection pipeline (`7` flat Python modules in `src/` + `1` unified test suite) for **Thailand Left-Hand Traffic (LHT)** with PDPA privacy blur, cryptographic provenance, and hardened webhook + SMTP/TLS email alerts.
+โปรเจกต์ฉบับเรียบง่าย แยกการทำงานออกเป็น **3 สคริปต์อิสระ** (ไม่มี pipeline ซับซ้อน) พร้อมคอมเมนต์ภาษาไทยอธิบายตัวแปรทุกจุด เพื่อให้เข้าใจและอธิบายได้ครบทุกบรรทัด
 
-## Model Locations (`models/` → `models.nosync/`)
-
-```text
-models/
-├── base/yolo26m.pt                       # Pretrained COCO YOLO26m base weights
-├── stage1/yolo26m_best.pt                # Retrained 6-class Stage 1 detector (LHT zero-flip)
-└── stage2/
-    ├── efficientnet_b7_fold{0,1,2}.pt    # Fold-matched teacher + Meta-Stacker member
-    ├── shufflenet_v2_dml_fold{0,1,2}.pt  # Cross-Model DML + Dual-Teacher polished student
-    ├── nasnetalarge_dml_fold{0,1,2}.pt   # Cross-Model DML peer
-    └── meta_stacker.json                 # Nested-CV 3-architecture ensemble config
+## โครงสร้างไฟล์
+```
+cctv-accident-pipeline/
+├── train_yolo.py         # เตรียมชุดข้อมูล YOLO จาก data/raw + เทรนและทดสอบ YOLO26m (1 คลาส: accident)
+├── train_classifier.py   # เตรียมภาพครอป 2 คลาส (0_normal / 1_accident) + เทรนเปรียบเทียบ ShuffleNetV2, EfficientNet-B7, NASNet-A + สร้างรายงาน PDF
+├── alert.py              # ระบบแจ้งเตือนทางอีเมล (SMTP/Gmail + แนบภาพหลักฐาน + cooldown + บันทึก log)
+├── data/raw/             # ข้อมูลดิบต้นฉบับ
+├── models/               # โมเดลที่เทรนเสร็จแล้ว (.pt)
+└── results/              # เมตริกการทดสอบ (JSON) และรายงานกราฟสรุป (evaluation_report.pdf)
 ```
 
-## Flat 7-Module Codebase (`src/`)
+## วิธีใช้งาน
 
-| File | Responsibility |
-| :--- | :--- |
-| `src/common.py` | Constants, YAML/JSONL I/O, SSRF/HMAC/SMTP/0600 security guards, dHash/pHash, SHA-256 provenance & visual leakage audit |
-| `src/data.py` | Video/image QA, PDPA blur, flip-aware dedup, visual near-dup clustering, YOLO label validation & zero-leakage dataset builder |
-| `src/models.py` | Stage 1 YOLO26m trainer (`fliplr=0.0, flipud=0.0`), Stage 2 backbones, LHT transforms, Focal/LogitAdjusted losses, EMA & calibration |
-| `src/train.py` | Unified Stage 1 + Stage 2 3-fold Cross-Model DML (`EffNet-B7` + `ShuffleNetV2 ↔ NASNet-A`) & Nested-CV Meta-Stacker CLI |
-| `src/alerts.py` | Rate-limited `0600` snapshots/JSONL, HMAC-SHA256 webhooks, and STARTTLS/SMTPS email alerting with JPEG attachment |
-| `src/infer.py` | IoU tracker, 4 Thailand LHT ROI rules, Stage 1 + Stage 2 ensemble verifier & real-time video/RTSP CLI |
-| `src/evaluate.py` | Held-out test evaluation & single multi-page PDF report (`logs/evaluation_report.pdf`: ROC, PR, F1, Calibration, Stage 1) |
-
-## Quick Commands
-
+### 1. เทรนและทดสอบ YOLO26m (Stage 1)
 ```bash
-source .venv/bin/activate
-
-# 1. Rebuild zero-leakage Stage 1 & Stage 2 splits
-python -m src.data
-
-# 2. Retrain Stage 1 and/or Stage 2 (--resume supported for Stage 2)
-python -m src.train --stage1 --epochs 10 --device mps
-python -m src.train --stage2 --effnet-epochs 8 --dml-epochs 5 --polish-epochs 3 --device mps
-
-# 3. Evaluate on held-out test split & export single PDF report
-python -m src.evaluate --device mps
-python -m src.evaluate --pdf-only
-
-# 4. Build / verify cryptographic provenance & zero visual leakage
-python -m src.common --build
-python -m src.common --verify
-
-# 5. Run real-time inference (with optional email alerts)
-export CCTV_SMTP_PASSWORD="your-app-password"
-python -m src.infer --source video.mp4 --camera-id cam_01 --smtp-host smtp.gmail.com --smtp-user you@gmail.com --email-to ops@example.com
-
-# 6. Run automated tests
-pytest -q
+.venv/bin/python train_yolo.py --epochs 8 --imgsz 640 --batch 16
 ```
+- บันทึกโมเดลไว้ที่ `models/yolo26m_best.pt` และผลทดสอบไว้ที่ `results/yolo_metrics.json`
 
-> Legacy full codebase snapshot is safely preserved in git tag `archive-v6-full`.
+### 2. เทรนและเปรียบเทียบ 3 โมเดลจำแนกภาพ + สร้างรายงาน PDF (Stage 2)
+```bash
+.venv/bin/python train_classifier.py --epochs 5 --batch-size 32
+```
+- บันทึกโมเดลไว้ที่ `models/shufflenet_v2_best.pt`, `models/efficientnet_b7_best.pt`, `models/nasnetalarge_best.pt`
+- บันทึกผลทดสอบที่ `results/classifier_metrics.json` และรายงานกราฟรวมที่ `results/evaluation_report.pdf`
+
+### 3. ระบบแจ้งเตือนทางอีเมล
+ทดสอบแบบจำลอง (ไม่ส่งอีเมลจริง):
+```bash
+.venv/bin/python alert.py --to you@gmail.com --camera cam_01 --confidence 0.95 --image sample.jpg --dry-run
+```
+ส่งอีเมลจริงผ่าน Gmail (ใช้ App Password):
+```bash
+export SMTP_PASSWORD="your-16-char-gmail-app-password"
+.venv/bin/python alert.py --to receiver@gmail.com --smtp-user sender@gmail.com --camera cam_01 --confidence 0.95 --image sample.jpg
+```
