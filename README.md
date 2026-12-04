@@ -1,6 +1,4 @@
-# CCTV Road Accident Detection & Email Alert (Simple Master's IS Version)
-
-โปรเจกต์ฉบับเรียบง่าย แยกการทำงานออกเป็น **3 สคริปต์อิสระ** (ไม่มี pipeline ซับซ้อน) พร้อมคอมเมนต์ภาษาไทยอธิบายตัวแปรทุกจุด เพื่อให้เข้าใจและอธิบายได้ครบทุกบรรทัด
+# CCTV Road Accident Detection & Email Alert
 
 ## โครงสร้างไฟล์
 ```
@@ -27,14 +25,3 @@ cctv-accident-pipeline/
 ```
 - บันทึกโมเดลไว้ที่ `models/shufflenet_v2_best.pt`, `models/efficientnet_b7_best.pt`, `models/nasnetalarge_best.pt`
 - บันทึกผลทดสอบที่ `results/classifier_metrics.json` และรายงานกราฟรวมที่ `results/evaluation_report.pdf`
-
-### 3. ระบบแจ้งเตือนทางอีเมล
-ทดสอบแบบจำลอง (ไม่ส่งอีเมลจริง):
-```bash
-.venv/bin/python alert.py --to you@gmail.com --camera cam_01 --confidence 0.95 --image sample.jpg --dry-run
-```
-ส่งอีเมลจริงผ่าน Gmail (ใช้ App Password):
-```bash
-export SMTP_PASSWORD="your-16-char-gmail-app-password"
-.venv/bin/python alert.py --to receiver@gmail.com --smtp-user sender@gmail.com --camera cam_01 --confidence 0.95 --image sample.jpg
-```
