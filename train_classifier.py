@@ -1,22 +1,14 @@
-"""สคริปต์เทรนและเปรียบเทียบ 3 โมเดลจำแนกภาพอุบัติเหตุ (ShuffleNetV2, EfficientNet-B7, NASNet-A) พร้อมสร้าง PDF สรุปผล"""
+"""สคริปต์เทรนและเปรียบเทียบ 3 โมเดลจำแนกภาพอุบัติเหตุ (ShuffleNetV2, EfficientNet-B7, NASNet-A)"""
 
 import argparse
-import csv
 import hashlib
 import json
-import os
 import random
 import shutil
 import time
 from pathlib import Path
 
-os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib_cache")
-
 import cv2
-import matplotlib
-matplotlib.use("Agg")
-from matplotlib.backends.backend_pdf import PdfPages
-import matplotlib.pyplot as plt
 import numpy as np
 import timm
 import torch
@@ -26,11 +18,9 @@ from sklearn.metrics import (
     average_precision_score,
     confusion_matrix,
     f1_score,
-    precision_recall_curve,
     precision_score,
     recall_score,
     roc_auc_score,
-    roc_curve,
 )
 from sklearn.model_selection import GroupShuffleSplit
 from torch.utils.data import DataLoader
@@ -398,132 +388,6 @@ def train_one_model(model_name: str, epochs: int = 5, batch_size: int = 32, lr: 
     return test_metrics, y_true, y_prob
 
 
-def generate_pdf_report(cls_metrics: dict, preds_npz: Path, pdf_path: Path) -> None:
-    """สร้างรายงาน PDF สรุปผลเทรนและกราฟเปรียบเทียบทั้งหมด (ตาราง, Bar Chart, ROC, PR, Confusion Matrix, YOLO)"""
-    yolo_path = RESULTS_DIR / "yolo_metrics.json"
-    yolo_metrics = json.loads(yolo_path.read_text(encoding="utf-8")) if yolo_path.exists() else {}
-    preds = np.load(preds_npz) if preds_npz.exists() else None
-    model_names = [m for m in ALL_MODELS if m in cls_metrics]  # รายชื่อโมเดลที่มีผลทดสอบ
-    colors = ["#1D4ED8", "#0F766E", "#D97706"]                 # ชุดสีประจำแต่ละโมเดล
-
-    pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    with PdfPages(str(pdf_path)) as pdf:
-        # หน้า 1: ตารางสรุปผลทุกโมเดล + กราฟแท่งเปรียบเทียบเมตริกหลัก
-        fig = plt.figure(figsize=(11.7, 8.3))
-        fig.text(0.06, 0.93, "CCTV Road Accident Detection — Evaluation Summary", fontsize=16, fontweight="bold", color="#0F172A")
-        if yolo_metrics:
-            fps_str = f" | Speed = {yolo_metrics['inference_ms']:.2f} ms ({yolo_metrics['fps']:.1f} FPS)" if yolo_metrics.get("fps") else ""
-            fig.text(
-                0.06, 0.89,
-                f"Stage 1 YOLO26m (Test): mAP@0.5 = {yolo_metrics['map50']:.4f} | mAP@0.5:0.95 = {yolo_metrics['map50_95']:.4f} | "
-                f"P = {yolo_metrics['precision']:.4f} | R = {yolo_metrics['recall']:.4f} | F1 = {yolo_metrics['f1']:.4f}{fps_str}",
-                fontsize=9.5, color="#1E293B",
-            )
-
-        ax_tbl = fig.add_axes([0.05, 0.56, 0.90, 0.28])
-        ax_tbl.axis("off")
-        ax_tbl.set_title("Stage 2 Image Classifier Comparison (Held-Out Test Set)", loc="left", fontsize=12, fontweight="bold")
-        cols = ["Model", "Accuracy", "Precision", "Recall", "F1-Score", "ROC-AUC", "PR-AUC", "FAR", "Speed"]
-        rows = [
-            [
-                MODEL_DISPLAY[m], f"{cls_metrics[m]['accuracy']:.2%}", f"{cls_metrics[m]['precision']:.4f}",
-                f"{cls_metrics[m]['recall']:.4f}", f"{cls_metrics[m]['f1']:.4f}", f"{cls_metrics[m]['roc_auc']:.4f}",
-                f"{cls_metrics[m]['pr_auc']:.4f}", f"{cls_metrics[m]['false_alarm_rate']:.2%}",
-                f"{cls_metrics[m].get('fps', 0):.0f} FPS" if cls_metrics[m].get("fps") else "-",
-            ]
-            for m in model_names
-        ]
-        table = ax_tbl.table(cellText=rows, colLabels=cols, colWidths=[0.17, 0.10, 0.10, 0.10, 0.10, 0.11, 0.10, 0.09, 0.13], loc="center", cellLoc="center")
-        table.auto_set_font_size(False)
-        table.set_fontsize(9.2)
-        table.scale(1.0, 1.9)
-        for (r_i, _), cell in table.get_celld().items():
-            cell.set_edgecolor("#CBD5E1")
-            if r_i == 0:
-                cell.set_facecolor("#1E293B")
-                cell.set_text_props(color="white", fontweight="bold")
-
-        ax_bar = fig.add_axes([0.08, 0.09, 0.84, 0.40])
-        metric_keys = [("Accuracy", "accuracy"), ("Precision", "precision"), ("Recall", "recall"), ("F1-Score", "f1"), ("ROC-AUC", "roc_auc"), ("PR-AUC", "pr_auc")]
-        x = np.arange(len(metric_keys))
-        bar_w = 0.25
-        for i, m in enumerate(model_names):
-            vals = [cls_metrics[m][k] for _, k in metric_keys]
-            ax_bar.bar(x + (i - (len(model_names) - 1) / 2) * bar_w, vals, bar_w, label=MODEL_DISPLAY[m], color=colors[i % len(colors)])
-        ax_bar.set_xticks(x)
-        ax_bar.set_xticklabels([lbl for lbl, _ in metric_keys])
-        ax_bar.set_ylim(0, 1.18)
-        ax_bar.set_ylabel("Score")
-        ax_bar.set_title("Metric Comparison Across 3 Architectures", fontweight="bold")
-        ax_bar.legend(loc="upper center", ncol=3)
-        ax_bar.grid(axis="y", ls="--", alpha=0.35)
-        pdf.savefig(fig, facecolor="white")
-        plt.close(fig)
-
-        # หน้า 2: กราฟ ROC Curve และ Precision-Recall Curve ของทั้ง 3 โมเดล
-        if preds is not None and "y_true" in preds:
-            y_true = preds["y_true"]
-            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 5.2))
-            for i, m in enumerate(model_names):
-                if f"prob_{m}" not in preds:
-                    continue
-                prob = preds[f"prob_{m}"]
-                fpr, tpr, _ = roc_curve(y_true, prob)
-                ax1.plot(fpr, tpr, lw=2.2, color=colors[i % len(colors)], label=f"{MODEL_DISPLAY[m]} (AUC={cls_metrics[m]['roc_auc']:.4f})")
-                prec, rec, _ = precision_recall_curve(y_true, prob)
-                ax2.plot(rec, prec, lw=2.2, color=colors[i % len(colors)], label=f"{MODEL_DISPLAY[m]} (PR-AUC={cls_metrics[m]['pr_auc']:.4f})")
-
-            ax1.plot([0, 1], [0, 1], "k--", lw=1.0, alpha=0.5)
-            ax1.set(xlim=(0, 1), ylim=(0, 1.02), xlabel="False Positive Rate", ylabel="True Positive Rate", title="ROC Curve (Accident vs Normal)")
-            ax1.title.set_fontweight("bold"); ax1.grid(True, ls="--", alpha=0.35); ax1.legend(loc="lower right")
-
-            ax2.set(xlim=(0, 1), ylim=(0, 1.02), xlabel="Recall", ylabel="Precision", title="Precision-Recall Curve")
-            ax2.title.set_fontweight("bold"); ax2.grid(True, ls="--", alpha=0.35); ax2.legend(loc="lower left")
-            plt.tight_layout()
-            pdf.savefig(fig, facecolor="white")
-            plt.close(fig)
-
-        # หน้า 3: Confusion Matrix ของแต่ละโมเดล (วางเรียงด้านข้าง)
-        fig, axes = plt.subplots(1, max(1, len(model_names)), figsize=(4.5 * max(1, len(model_names)), 4.4))
-        axes = [axes] if len(model_names) == 1 else list(axes)
-        for ax, m in zip(axes, model_names):
-            cm = np.array(cls_metrics[m]["confusion_matrix"])
-            ax.imshow(cm, cmap="Blues")
-            ax.set_xticks([0, 1]); ax.set_yticks([0, 1])
-            ax.set_xticklabels(["Normal", "Accident"]); ax.set_yticklabels(["Normal", "Accident"])
-            ax.set_xlabel("Predicted"); ax.set_ylabel("True")
-            ax.set_title(f"{MODEL_DISPLAY[m]}\nAcc={cls_metrics[m]['accuracy']:.2%} | F1={cls_metrics[m]['f1']:.4f}", fontweight="bold")
-            for r in range(2):
-                for c in range(2):
-                    ax.text(c, r, str(cm[r, c]), ha="center", va="center", fontsize=12, fontweight="bold", color="white" if cm[r, c] > cm.max() * 0.5 else "#111")
-        plt.tight_layout()
-        pdf.savefig(fig, facecolor="white")
-        plt.close(fig)
-
-        # หน้า 4: กราฟผลการเรียนรู้ YOLO26m ราย Epoch (หากมีไฟล์ results.csv)
-        yolo_csv = RESULTS_DIR / "yolo_train" / "results.csv"
-        if yolo_csv.exists():
-            rows_csv = list(csv.DictReader(yolo_csv.open(encoding="utf-8")))
-            epochs_x = [int(float(r["epoch"])) for r in rows_csv]
-            fig, ax = plt.subplots(figsize=(10.5, 4.8))
-            for col, lbl, col_c in (
-                ("metrics/mAP50(B)", "Val mAP@0.5", "#1D4ED8"),
-                ("metrics/mAP50-95(B)", "Val mAP@0.5:0.95", "#0F766E"),
-                ("metrics/precision(B)", "Val Precision", "#D97706"),
-                ("metrics/recall(B)", "Val Recall", "#DC2626"),
-            ):
-                ax.plot(epochs_x, [float(r[col]) for r in rows_csv], "o-", lw=2.0, color=col_c, label=lbl)
-            if yolo_metrics.get("map50"):
-                ax.axhline(yolo_metrics["map50"], color="#1D4ED8", ls=":", lw=1.6, label=f"Test mAP@0.5 ({yolo_metrics['map50']:.4f})")
-            ax.set(xlabel="Epoch", ylabel="Score", ylim=(0, 1.02), title="Stage 1 YOLO26m Training Progress (LHT Zero-Flip)")
-            ax.title.set_fontweight("bold"); ax.grid(True, ls="--", alpha=0.35); ax.legend(loc="lower right")
-            plt.tight_layout()
-            pdf.savefig(fig, facecolor="white")
-            plt.close(fig)
-
-    print(f"สร้างรายงาน PDF เรียบร้อย: {pdf_path}")
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="เทรนและเปรียบเทียบ 3 โมเดลจำแนกภาพอุบัติเหตุ")
     parser.add_argument("--models", nargs="+", default=list(ALL_MODELS), choices=list(ALL_MODELS), help="เลือกโมเดลที่จะเทรน/ทดสอบ")
@@ -532,7 +396,7 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=3e-4, help="ค่า learning rate")
     parser.add_argument("--device", default=None, help="ระบุอุปกรณ์ เช่น mps, cuda, cpu")
     parser.add_argument("--prepare-only", action="store_true", help="เตรียมชุดข้อมูลอย่างเดียว ยังไม่เทรน")
-    parser.add_argument("--eval-only", action="store_true", help="วัดผลโมเดล .pt ที่เทรนไว้แล้วบนชุด Test และสร้าง PDF ใหม่")
+    parser.add_argument("--eval-only", action="store_true", help="วัดผลโมเดล .pt ที่เทรนไว้แล้วบนชุด Test")
     parser.add_argument("--rebuild", action="store_true", help="สร้างชุดข้อมูลใหม่ทับของเดิม")
     args = parser.parse_args()
 
@@ -560,4 +424,3 @@ if __name__ == "__main__":
 
         metrics_file.write_text(json.dumps(all_metrics, indent=2), encoding="utf-8")
         np.savez_compressed(preds_file, **saved_preds)
-        generate_pdf_report(all_metrics, preds_file, RESULTS_DIR / "evaluation_report.pdf")
