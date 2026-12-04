@@ -75,6 +75,14 @@ def select_device(preferred: str | None = None) -> str:
     return "cpu"
 
 
+def freeze_batchnorm(model: nn.Module) -> None:
+    """คงโหมด eval() ให้ชั้น BatchNorm ที่ถูกแช่แข็งไว้ เพื่อไม่ให้ค่า running mean/var เดิมจาก ImageNet เพี้ยน"""
+    for module in model.modules():
+        if isinstance(module, nn.modules.batchnorm._BatchNorm):
+            if not any(p.requires_grad for p in module.parameters(recurse=False)):
+                module.eval()
+
+
 def crop_yolo_box(image_bgr: np.ndarray, xc: float, yc: float, w: float, h: float, pad: float = 0.20) -> np.ndarray | None:
     """ตัดภาพเฉพาะกรอบ YOLO พร้อมขยายขอบรอบนอก 20% เพื่อให้เห็นบริบทรอบจุดชน"""
     img_h, img_w = image_bgr.shape[:2]                     # ความสูงและความกว้างของภาพเต็ม
@@ -207,10 +215,10 @@ def get_transforms(model_name: str, is_train: bool) -> transforms.Compose:
     ])
 
 
-def build_model(model_name: str, num_classes: int = 2) -> nn.Module:
-    """สร้างโมเดล Pretrained และปรับหัว Classification ใหม่ให้ตรงจำนวนคลาส (Transfer Learning)"""
+def build_model(model_name: str, num_classes: int = 2, pretrained: bool = True) -> nn.Module:
+    """สร้างโมเดลและปรับหัว Classification ใหม่ให้ตรงจำนวนคลาส (Transfer Learning)"""
     if model_name == "shufflenet_v2":
-        model = models.shufflenet_v2_x2_0(weights=models.ShuffleNet_V2_X2_0_Weights.DEFAULT)
+        model = models.shufflenet_v2_x2_0(weights=models.ShuffleNet_V2_X2_0_Weights.DEFAULT if pretrained else None)
         for p in model.parameters():
             p.requires_grad = False
         for layer in (model.stage3, model.stage4, model.conv5):  # ปลดล็อกเฉพาะชั้นท้ายให้เรียนรู้ภาพอุบัติเหตุ
@@ -220,7 +228,7 @@ def build_model(model_name: str, num_classes: int = 2) -> nn.Module:
         return model
 
     if model_name == "efficientnet_b7":
-        model = models.efficientnet_b7(weights=models.EfficientNet_B7_Weights.DEFAULT)
+        model = models.efficientnet_b7(weights=models.EfficientNet_B7_Weights.DEFAULT if pretrained else None)
         for p in model.parameters():
             p.requires_grad = False
         for layer in list(model.features)[7:]:  # ปลดล็อกบล็อกฟีเจอร์ช่วงท้าย
@@ -230,7 +238,7 @@ def build_model(model_name: str, num_classes: int = 2) -> nn.Module:
         return model
 
     if model_name == "nasnetalarge":
-        model = timm.create_model("nasnetalarge", pretrained=True, num_classes=num_classes, drop_rate=0.4)
+        model = timm.create_model("nasnetalarge", pretrained=pretrained, num_classes=num_classes, drop_rate=0.4)
         for name, p in model.named_parameters():  # ปลดล็อกเฉพาะ cell ช่วงท้ายและหัว linear
             p.requires_grad = any(name.startswith(k) for k in ("cell_16", "cell_17", "last_linear", "head"))
         return model
@@ -240,13 +248,21 @@ def build_model(model_name: str, num_classes: int = 2) -> nn.Module:
 
 @torch.no_grad()
 def evaluate_loader(model: nn.Module, loader: DataLoader, device: str) -> tuple[np.ndarray, np.ndarray, dict]:
-    """ประเมินโมเดลบน DataLoader แล้วคืนค่า (เฉลยจริง, ความน่าจะเป็นคลาส accident, พจนานุกรมเมตริก)"""
+    """ประเมินโมเดลบน DataLoader แล้วคืนค่า (เฉลยจริง, ความน่าจะเป็นคลาส accident, พจนานุกรมเมตริก + ความเร็ว FPS)"""
     model.eval()
     all_labels = []  # เก็บเฉลยจริงของทุก batch
     all_probs = []   # เก็บความน่าจะเป็นของคลาส 1 (accident)
+    infer_sec = 0.0  # เวลารวมเฉพาะช่วง forward pass ของโมเดล (วินาที)
 
     for images, labels in loader:
-        logits = model(images.to(device))                       # ค่าทำนายดิบก่อน softmax
+        x = images.to(device)
+        t0 = time.perf_counter()
+        logits = model(x)                                       # ค่าทำนายดิบก่อน softmax
+        if device == "mps":
+            torch.mps.synchronize()                             # รอ GPU คำนวณเสร็จจริงก่อนหยุดจับเวลา
+        elif device == "cuda":
+            torch.cuda.synchronize()
+        infer_sec += time.perf_counter() - t0
         probs = torch.softmax(logits, dim=1)[:, 1]              # ความน่าจะเป็นของการเกิดอุบัติเหตุ (0.0-1.0)
         all_labels.append(labels.numpy())
         all_probs.append(probs.cpu().numpy())
@@ -257,6 +273,8 @@ def evaluate_loader(model: nn.Module, loader: DataLoader, device: str) -> tuple[
 
     tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()  # ค่าตารางสับสน 2x2
     far = float(fp / max(1, fp + tn))                           # False Alarm Rate บนภาพจราจรปกติ
+    n_samples = max(1, len(y_true))
+    infer_ms = (infer_sec * 1000.0) / n_samples                 # เวลาทำนายเฉลี่ยต่อ 1 ภาพ (มิลลิวินาที)
 
     metrics = {
         "n_samples": int(len(y_true)),
@@ -267,9 +285,39 @@ def evaluate_loader(model: nn.Module, loader: DataLoader, device: str) -> tuple[
         "roc_auc": round(float(roc_auc_score(y_true, y_prob)) if len(np.unique(y_true)) > 1 else 0.0, 4),
         "pr_auc": round(float(average_precision_score(y_true, y_prob)) if len(np.unique(y_true)) > 1 else 0.0, 4),
         "false_alarm_rate": round(far, 4),
+        "inference_ms": round(infer_ms, 2),
+        "fps": round(1000.0 / max(infer_ms, 1e-6), 1),
         "confusion_matrix": [[int(tn), int(fp)], [int(fn), int(tp)]],
     }
     return y_true, y_prob, metrics
+
+
+def eval_one_model(model_name: str, batch_size: int = 32, device: str | None = None) -> tuple[dict, np.ndarray, np.ndarray]:
+    """โหลดไฟล์น้ำหนัก .pt ที่เทรนไว้แล้วมาวัดผลบนชุด Held-Out Test โดยไม่ต้องเทรนใหม่"""
+    dev = select_device(device)
+    ckpt_path = MODELS_DIR / f"{model_name}_best.pt"  # พาธไฟล์ checkpoint ของโมเดลนี้
+    test_ds = datasets.ImageFolder(CLS_DIR / "test", transform=get_transforms(model_name, is_train=False))
+    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=0)
+
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    model = build_model(model_name, num_classes=len(ckpt["classes"]), pretrained=False)
+    model.load_state_dict(ckpt["state_dict"])
+    model.to(dev)
+    y_true, y_prob, test_metrics = evaluate_loader(model, test_loader, dev)
+    test_metrics["checkpoint"] = str(ckpt_path)
+    print(
+        f">>> [Eval] {MODEL_DISPLAY[model_name]}: Acc={test_metrics['accuracy']:.4f} | F1={test_metrics['f1']:.4f} "
+        f"| ROC-AUC={test_metrics['roc_auc']:.4f} | FAR={test_metrics['false_alarm_rate']:.4f} "
+        f"| {test_metrics['inference_ms']:.2f} ms/img ({test_metrics['fps']:.1f} FPS)",
+        flush=True,
+    )
+
+    del model
+    if dev == "mps":
+        torch.mps.empty_cache()
+    elif dev == "cuda":
+        torch.cuda.empty_cache()
+    return test_metrics, y_true, y_prob
 
 
 def train_one_model(model_name: str, epochs: int = 5, batch_size: int = 32, lr: float = 3e-4, device: str | None = None) -> tuple[dict, np.ndarray, np.ndarray]:
@@ -284,10 +332,10 @@ def train_one_model(model_name: str, epochs: int = 5, batch_size: int = 32, lr: 
     test_ds = datasets.ImageFolder(CLS_DIR / "test", transform=get_transforms(model_name, is_train=False))
 
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=0)
-    val_loader = DataLoader(val_ds, batch_size=batch_size * 2, shuffle=False, num_workers=0)
-    test_loader = DataLoader(test_ds, batch_size=batch_size * 2, shuffle=False, num_workers=0)
+    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0)
+    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=0)
 
-    model = build_model(model_name, num_classes=len(train_ds.classes)).to(dev)  # โมเดลที่จะเทรน
+    model = build_model(model_name, num_classes=len(train_ds.classes), pretrained=True).to(dev)  # โมเดลที่จะเทรน
     criterion = nn.CrossEntropyLoss()                                           # ฟังก์ชันคำนวณ loss มาตรฐาน
     optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=lr, weight_decay=1e-2)  # ตัวปรับน้ำหนัก AdamW
     ckpt_path = MODELS_DIR / f"{model_name}_best.pt"                            # พาธบันทึกน้ำหนักที่ดีที่สุด
@@ -300,7 +348,8 @@ def train_one_model(model_name: str, epochs: int = 5, batch_size: int = 32, lr: 
     for epoch in range(1, epochs + 1):
         t0 = time.perf_counter()
         model.train()
-        total_loss = 0.0  # ผลรวม training loss ของ epoch นี้
+        freeze_batchnorm(model)  # คงค่า BatchNorm เดิมในชั้นที่ freeze ไว้
+        total_loss = 0.0         # ผลรวม training loss ของ epoch นี้
 
         for images, labels in train_loader:
             images, labels = images.to(dev), labels.to(dev)
@@ -333,7 +382,11 @@ def train_one_model(model_name: str, epochs: int = 5, batch_size: int = 32, lr: 
     test_metrics["checkpoint"] = str(ckpt_path)
     test_metrics["train_seconds"] = round(time.perf_counter() - t_start, 1)
     test_metrics["history"] = history
-    print(f">>> ผลชุด Test ({MODEL_DISPLAY[model_name]}): Acc={test_metrics['accuracy']:.4f} | F1={test_metrics['f1']:.4f} | ROC-AUC={test_metrics['roc_auc']:.4f} | FAR={test_metrics['false_alarm_rate']:.4f}", flush=True)
+    print(
+        f">>> ผลชุด Test ({MODEL_DISPLAY[model_name]}): Acc={test_metrics['accuracy']:.4f} | F1={test_metrics['f1']:.4f} "
+        f"| ROC-AUC={test_metrics['roc_auc']:.4f} | FAR={test_metrics['false_alarm_rate']:.4f} | {test_metrics['fps']:.1f} FPS",
+        flush=True,
+    )
 
     # คืนหน่วยความจำ GPU หลังจบแต่ละโมเดล
     del model
@@ -359,28 +412,30 @@ def generate_pdf_report(cls_metrics: dict, preds_npz: Path, pdf_path: Path) -> N
         fig = plt.figure(figsize=(11.7, 8.3))
         fig.text(0.06, 0.93, "CCTV Road Accident Detection — Evaluation Summary", fontsize=16, fontweight="bold", color="#0F172A")
         if yolo_metrics:
+            fps_str = f" | Speed = {yolo_metrics['inference_ms']:.2f} ms ({yolo_metrics['fps']:.1f} FPS)" if yolo_metrics.get("fps") else ""
             fig.text(
                 0.06, 0.89,
                 f"Stage 1 YOLO26m (Test): mAP@0.5 = {yolo_metrics['map50']:.4f} | mAP@0.5:0.95 = {yolo_metrics['map50_95']:.4f} | "
-                f"Precision = {yolo_metrics['precision']:.4f} | Recall = {yolo_metrics['recall']:.4f} | F1 = {yolo_metrics['f1']:.4f}",
-                fontsize=10, color="#1E293B",
+                f"P = {yolo_metrics['precision']:.4f} | R = {yolo_metrics['recall']:.4f} | F1 = {yolo_metrics['f1']:.4f}{fps_str}",
+                fontsize=9.5, color="#1E293B",
             )
 
-        ax_tbl = fig.add_axes([0.06, 0.56, 0.88, 0.28])
+        ax_tbl = fig.add_axes([0.05, 0.56, 0.90, 0.28])
         ax_tbl.axis("off")
         ax_tbl.set_title("Stage 2 Image Classifier Comparison (Held-Out Test Set)", loc="left", fontsize=12, fontweight="bold")
-        cols = ["Model", "Accuracy", "Precision", "Recall", "F1-Score", "ROC-AUC", "PR-AUC", "FAR"]
+        cols = ["Model", "Accuracy", "Precision", "Recall", "F1-Score", "ROC-AUC", "PR-AUC", "FAR", "Speed"]
         rows = [
             [
                 MODEL_DISPLAY[m], f"{cls_metrics[m]['accuracy']:.2%}", f"{cls_metrics[m]['precision']:.4f}",
                 f"{cls_metrics[m]['recall']:.4f}", f"{cls_metrics[m]['f1']:.4f}", f"{cls_metrics[m]['roc_auc']:.4f}",
                 f"{cls_metrics[m]['pr_auc']:.4f}", f"{cls_metrics[m]['false_alarm_rate']:.2%}",
+                f"{cls_metrics[m].get('fps', 0):.0f} FPS" if cls_metrics[m].get("fps") else "-",
             ]
             for m in model_names
         ]
-        table = ax_tbl.table(cellText=rows, colLabels=cols, loc="center", cellLoc="center")
+        table = ax_tbl.table(cellText=rows, colLabels=cols, colWidths=[0.17, 0.10, 0.10, 0.10, 0.10, 0.11, 0.10, 0.09, 0.13], loc="center", cellLoc="center")
         table.auto_set_font_size(False)
-        table.set_fontsize(9.5)
+        table.set_fontsize(9.2)
         table.scale(1.0, 1.9)
         for (r_i, _), cell in table.get_celld().items():
             cell.set_edgecolor("#CBD5E1")
@@ -471,12 +526,13 @@ def generate_pdf_report(cls_metrics: dict, preds_npz: Path, pdf_path: Path) -> N
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="เทรนและเปรียบเทียบ 3 โมเดลจำแนกภาพอุบัติเหตุ")
-    parser.add_argument("--models", nargs="+", default=list(ALL_MODELS), choices=list(ALL_MODELS), help="เลือกโมเดลที่จะเทรน")
+    parser.add_argument("--models", nargs="+", default=list(ALL_MODELS), choices=list(ALL_MODELS), help="เลือกโมเดลที่จะเทรน/ทดสอบ")
     parser.add_argument("--epochs", type=int, default=5, help="จำนวนรอบการเทรนต่อโมเดล")
-    parser.add_argument("--batch-size", type=int, default=32, help="ขนาด batch")
+    parser.add_argument("--batch-size", type=int, default=32, help="ขนาด batch (เท่ากันทุกโมเดลเพื่อควบคุมตัวแปร)")
     parser.add_argument("--lr", type=float, default=3e-4, help="ค่า learning rate")
     parser.add_argument("--device", default=None, help="ระบุอุปกรณ์ เช่น mps, cuda, cpu")
     parser.add_argument("--prepare-only", action="store_true", help="เตรียมชุดข้อมูลอย่างเดียว ยังไม่เทรน")
+    parser.add_argument("--eval-only", action="store_true", help="วัดผลโมเดล .pt ที่เทรนไว้แล้วบนชุด Test และสร้าง PDF ใหม่")
     parser.add_argument("--rebuild", action="store_true", help="สร้างชุดข้อมูลใหม่ทับของเดิม")
     args = parser.parse_args()
 
@@ -489,8 +545,15 @@ if __name__ == "__main__":
         saved_preds = dict(np.load(preds_file)) if preds_file.exists() else {}
 
         for m_name in args.models:
-            bs = 64 if m_name == "shufflenet_v2" and args.batch_size == 32 else args.batch_size  # ShuffleNet ใช้ batch 64 ได้เร็วขึ้น
-            m_res, y_true, y_prob = train_one_model(m_name, epochs=args.epochs, batch_size=bs, lr=args.lr, device=args.device)
+            if args.eval_only:
+                m_res, y_true, y_prob = eval_one_model(m_name, batch_size=args.batch_size, device=args.device)
+                # คงประวัติ train_seconds และ history เดิมไว้หากมีอยู่แล้ว
+                prev = all_metrics.get(m_name, {})
+                for keep_k in ("train_seconds", "history"):
+                    if keep_k in prev:
+                        m_res[keep_k] = prev[keep_k]
+            else:
+                m_res, y_true, y_prob = train_one_model(m_name, epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, device=args.device)
             all_metrics[m_name] = m_res
             saved_preds["y_true"] = y_true
             saved_preds[f"prob_{m_name}"] = y_prob.astype(np.float32)
