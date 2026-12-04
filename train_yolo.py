@@ -124,7 +124,60 @@ def prepare_yolo_dataset(rebuild: bool = False) -> Path:
     return data_yaml
 
 
-def train_and_eval_yolo(epochs: int = 8, imgsz: int = 640, batch: int = 16, device: str | None = None, rebuild: bool = False) -> dict:
+def evaluate_yolo(
+    weights: Path = BEST_WEIGHTS,
+    data_yaml: Path | None = None,
+    imgsz: int = 640,
+    batch: int = 8,
+    device: str | None = None,
+    epochs: int = 8,
+) -> dict:
+    """วัดผลโมเดล YOLO26m บนชุด Held-Out Test พร้อมบันทึกความเร็วในการทำนาย (ms/ภาพ และ FPS)"""
+    yaml_path = data_yaml or prepare_yolo_dataset(rebuild=False)
+    dev = select_device(device)  # อุปกรณ์ที่ใช้ประเมิน (cuda / mps / cpu)
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    best_model = YOLO(str(weights))  # โหลดไฟล์น้ำหนัก .pt ที่เทรนเสร็จแล้ว
+    val_res = best_model.val(
+        data=str(yaml_path),
+        split="test",
+        imgsz=imgsz,
+        batch=batch,
+        device=dev,
+        workers=0,
+        project=str(RESULTS_DIR.resolve()),
+        name="yolo_test",
+        exist_ok=True,
+        plots=False,
+    )
+    precision = float(val_res.box.mp)   # ค่า Precision เฉลี่ยบนชุด test
+    recall = float(val_res.box.mr)      # ค่า Recall เฉลี่ยบนชุด test
+    f1 = 2 * precision * recall / max(1e-9, precision + recall)  # ค่า F1-Score
+    infer_ms = float((getattr(val_res, "speed", {}) or {}).get("inference", 0.0))  # เวลาทำนายเฉลี่ยต่อภาพ (มิลลิวินาที)
+    fps = round(1000.0 / infer_ms, 1) if infer_ms > 0 else 0.0                     # อัตราเฟรมต่อวินาที (FPS)
+
+    metrics = {
+        "weights": str(weights),
+        "device": dev,
+        "epochs": epochs,
+        "imgsz": imgsz,
+        "batch": batch,
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1": round(f1, 4),
+        "map50": round(float(val_res.box.map50), 4),
+        "map50_95": round(float(val_res.box.map), 4),
+        "inference_ms": round(infer_ms, 2),
+        "fps": fps,
+    }
+    (RESULTS_DIR / "yolo_metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    # ลบโฟลเดอร์ yolo_test ว่างที่ Ultralytics สร้างตอน val เพื่อไม่ให้รก
+    shutil.rmtree(RESULTS_DIR / "yolo_test", ignore_errors=True)
+    print("ผลทดสอบ YOLO26m บนชุด Test:", json.dumps(metrics, indent=2))
+    return metrics
+
+
+def train_and_eval_yolo(epochs: int = 8, imgsz: int = 640, batch: int = 8, device: str | None = None, rebuild: bool = False) -> dict:
     """เทรน YOLO26m และวัดผลบนชุด Held-Out Test"""
     data_yaml = prepare_yolo_dataset(rebuild=rebuild)
     dev = select_device(device)  # อุปกรณ์ที่ใช้เทรน (cuda / mps / cpu)
@@ -155,40 +208,23 @@ def train_and_eval_yolo(epochs: int = 8, imgsz: int = 640, batch: int = 16, devi
     if trained_best.exists():
         shutil.copy2(trained_best, BEST_WEIGHTS)
 
-    # วัดผลบนชุด Test ที่ไม่เคยใช้ตอนเทรน
-    best_model = YOLO(str(BEST_WEIGHTS))
-    val_res = best_model.val(data=str(data_yaml), split="test", imgsz=imgsz, batch=batch, device=dev, workers=0, plots=False)
-    precision = float(val_res.box.mp)   # ค่า Precision เฉลี่ยบนชุด test
-    recall = float(val_res.box.mr)      # ค่า Recall เฉลี่ยบนชุด test
-    f1 = 2 * precision * recall / max(1e-9, precision + recall)  # ค่า F1-Score
-
-    metrics = {
-        "weights": str(BEST_WEIGHTS),
-        "device": dev,
-        "epochs": epochs,
-        "imgsz": imgsz,
-        "precision": round(precision, 4),
-        "recall": round(recall, 4),
-        "f1": round(f1, 4),
-        "map50": round(float(val_res.box.map50), 4),
-        "map50_95": round(float(val_res.box.map), 4),
-    }
-    (RESULTS_DIR / "yolo_metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    print("ผลทดสอบ YOLO26m บนชุด Test:", json.dumps(metrics, indent=2))
-    return metrics
+    return evaluate_yolo(weights=BEST_WEIGHTS, data_yaml=data_yaml, imgsz=imgsz, batch=batch, device=dev, epochs=epochs)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="เทรนและทดสอบโมเดลตรวจจับอุบัติเหตุ YOLO26m")
     parser.add_argument("--epochs", type=int, default=8, help="จำนวนรอบการเทรน")
     parser.add_argument("--imgsz", type=int, default=640, help="ขนาดภาพอินพุต (พิกเซล)")
-    parser.add_argument("--batch", type=int, default=16, help="ขนาด batch ต่อรอบ")
+    parser.add_argument("--batch", type=int, default=8, help="ขนาด batch ต่อรอบ")
     parser.add_argument("--device", default=None, help="ระบุอุปกรณ์ เช่น mps, cuda, cpu")
     parser.add_argument("--prepare-only", action="store_true", help="เตรียมชุดข้อมูลอย่างเดียว ยังไม่เทรน")
+    parser.add_argument("--eval-only", action="store_true", help="วัดผลโมเดล models/yolo26m_best.pt บนชุด Test โดยไม่เทรนใหม่")
     parser.add_argument("--rebuild", action="store_true", help="สร้างชุดข้อมูลใหม่ทับของเดิม")
     args = parser.parse_args()
 
     if args.prepare_only:
         prepare_yolo_dataset(rebuild=args.rebuild)
+    elif args.eval_only:
+        evaluate_yolo(imgsz=args.imgsz, batch=args.batch, device=args.device, epochs=args.epochs)
     else:
         train_and_eval_yolo(epochs=args.epochs, imgsz=args.imgsz, batch=args.batch, device=args.device, rebuild=args.rebuild)

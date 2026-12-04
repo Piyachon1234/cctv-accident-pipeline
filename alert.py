@@ -12,7 +12,23 @@ from pathlib import Path
 
 # --- ค่าคงที่และตัวแปรเก็บเวลาแจ้งเตือนล่าสุด ---
 LOG_PATH = Path("results/alerts_log.jsonl")  # ไฟล์บันทึกประวัติการแจ้งเตือนทั้งหมด
-LAST_ALERT_TIME: dict[str, float] = {}       # จำเวลาแจ้งเตือนล่าสุดของแต่ละกล้องเพื่อกันส่งซ้ำถี่เกินไป
+LAST_ALERT_TIME: dict[str, float] = {}       # จำเวลาแจ้งเตือนล่าสุดของแต่ละกล้องในหน่วยความจำ
+
+
+def get_last_alert_time(camera_id: str) -> float:
+    """อ่านเวลาแจ้งเตือนล่าสุดของกล้องนี้จากทั้ง RAM และไฟล์ log (เพื่อให้ cooldown ทำงานแม้เรียกผ่าน CLI แยกครั้ง)"""
+    last_t = LAST_ALERT_TIME.get(camera_id, 0.0)
+    if LOG_PATH.exists():
+        for line in reversed(LOG_PATH.read_text(encoding="utf-8").splitlines()):
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+                if rec.get("camera_id") == camera_id and "epoch_time" in rec:
+                    return max(last_t, float(rec["epoch_time"]))
+            except (json.JSONDecodeError, ValueError):
+                continue
+    return last_t
 
 
 def send_email_alert(
@@ -30,8 +46,8 @@ def send_email_alert(
     dry_run: bool = False,
 ) -> bool:
     """ส่งอีเมลแจ้งเตือนอุบัติเหตุพร้อมแนบภาพหลักฐาน (รองรับโหมด dry_run สำหรับทดสอบโดยไม่ต้องต่อเซิร์ฟเวอร์)"""
-    now = time.time()  # เวลาปัจจุบัน (วินาที)
-    last_time = LAST_ALERT_TIME.get(camera_id, 0.0)  # เวลาแจ้งเตือนครั้งก่อนของกล้องนี้
+    now = time.time()                           # เวลาปัจจุบัน (Unix timestamp วินาที)
+    last_time = get_last_alert_time(camera_id)  # เวลาแจ้งเตือนครั้งก่อนของกล้องนี้
     if now - last_time < cooldown_sec:
         print(f"[ข้าม] กล้อง {camera_id} เพิ่งแจ้งเตือนไปเมื่อ {now - last_time:.1f} วินาทีก่อน (cooldown={cooldown_sec}s)")
         return False
@@ -57,11 +73,12 @@ def send_email_alert(
         f"- ความมั่นใจ: {confidence:.2%}\n"
     )
 
-    # แนบไฟล์ภาพหลักฐาน (ถ้ามี)
+    # แนบไฟล์ภาพหลักฐาน (รองรับ .jpg และ .png)
     attached_file = ""  # ชื่อไฟล์ภาพที่แนบสำเร็จ
     if image_path and Path(image_path).is_file():
         img_file = Path(image_path)
-        msg.add_attachment(img_file.read_bytes(), maintype="image", subtype="jpeg", filename=img_file.name)
+        subtype = "png" if img_file.suffix.lower() == ".png" else "jpeg"  # ชนิดไฟล์ภาพ MIME
+        msg.add_attachment(img_file.read_bytes(), maintype="image", subtype=subtype, filename=img_file.name)
         attached_file = img_file.name
 
     # ส่งอีเมลจริง หรือจำลองการส่งในโหมด dry_run
@@ -87,6 +104,7 @@ def send_email_alert(
     LAST_ALERT_TIME[camera_id] = now
     LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     record = {
+        "epoch_time": round(now, 3),
         "timestamp_utc": timestamp,
         "camera_id": camera_id,
         "accident_type": accident_type,
@@ -106,7 +124,7 @@ if __name__ == "__main__":
     parser.add_argument("--type", dest="accident_type", default="accident", help="ประเภทอุบัติเหตุ")
     parser.add_argument("--confidence", type=float, default=0.90, help="ความมั่นใจของโมเดล (0.0-1.0)")
     parser.add_argument("--camera", default="cam_01", help="รหัสกล้อง CCTV")
-    parser.add_argument("--image", default=None, help="พาธไฟล์รูปภาพหลักฐานที่ต้องการแนบ (.jpg)")
+    parser.add_argument("--image", default=None, help="พาธไฟล์รูปภาพหลักฐานที่ต้องการแนบ (.jpg/.png)")
     parser.add_argument("--smtp-host", default=None, help="เซิร์ฟเวอร์ SMTP (ค่าเริ่มต้น smtp.gmail.com)")
     parser.add_argument("--smtp-port", type=int, default=None, help="พอร์ต SMTP (587 STARTTLS / 465 SSL)")
     parser.add_argument("--smtp-user", default=None, help="อีเมลผู้ส่งสำหรับล็อกอิน SMTP")
