@@ -1,0 +1,14 @@
+{
+  "train": {
+    "0_normal": 5097,
+    "1_accident": 6454
+  },
+  "val": {
+    "0_normal": 1167,
+    "1_accident": 1366
+  },
+  "test": {
+    "0_normal": 1222,
+    "1_accident": 1324
+  }
+}

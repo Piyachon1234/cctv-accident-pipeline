@@ -1,0 +1,7 @@
+path: /Users/petch-m4/Desktop/Master IS/cctv-accident-pipeline/data/yolo_dataset.nosync
+train: images/train
+val: images/val
+test: images/test
+nc: 1
+names:
+  0: accident

@@ -4,7 +4,9 @@ __pycache__/
 .pytest_cache/
 .venv
 .venv.nosync/
-data/
-models
-models.nosync/
-results/
+*.nosync/
+data/raw/
+data/yolo_dataset/images/
+data/cls_dataset/train/
+data/cls_dataset/val/
+data/cls_dataset/test/
