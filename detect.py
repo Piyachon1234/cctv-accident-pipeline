@@ -1,6 +1,7 @@
 """สคริปต์ตรวจจับ ยืนยัน และส่งอีเมลแจ้งเตือนอุบัติเหตุจากภาพนิ่งหรือวิดีโอ (เชื่อม Stage 1 + Stage 2 + alert.py)"""
 
 import argparse
+import os
 from pathlib import Path
 
 import cv2
@@ -150,7 +151,7 @@ def run_detect(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ตรวจจับอุบัติเหตุ (YOLO26m + ShuffleNetV2) และส่งอีเมลแจ้งเตือน")
     parser.add_argument("--source", required=True, help="พาธไฟล์ภาพ (.jpg/.png), วิดีโอ (.mp4) หรือ 0 สำหรับเว็บแคม")
-    parser.add_argument("--email", default=None, help="อีเมลผู้รับแจ้งเตือน (ถ้าไม่ใส่จะแค่เซฟภาพและพิมพ์ผล)")
+    parser.add_argument("--email", default=os.environ.get("ALERT_EMAIL"), help="อีเมลผู้รับแจ้งเตือน (อ่านจาก .env อัตโนมัติถ้าไม่ระบุ)")
     parser.add_argument("--camera", default="cam_01", help="รหัสกล้อง CCTV")
     parser.add_argument("--yolo", type=Path, default=YOLO_WEIGHTS, help="พาธไฟล์โมเดล Stage 1 (.pt)")
     parser.add_argument("--cls", type=Path, default=CLS_WEIGHTS, help="พาธไฟล์โมเดล Stage 2 (.pt)")

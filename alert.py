@@ -11,8 +11,24 @@ from email.message import EmailMessage
 from pathlib import Path
 
 # --- ค่าคงที่และตัวแปรเก็บเวลาแจ้งเตือนล่าสุด ---
+ENV_PATH = Path(".env")                      # ไฟล์เก็บรหัสผ่าน SMTP ในเครื่อง (ถูกกันไว้ใน .gitignore ไม่ขึ้น GitHub)
 LOG_PATH = Path("results/alerts_log.jsonl")  # ไฟล์บันทึกประวัติการแจ้งเตือนทั้งหมด
 LAST_ALERT_TIME: dict[str, float] = {}       # จำเวลาแจ้งเตือนล่าสุดของแต่ละกล้องในหน่วยความจำ
+
+
+def load_env_file(env_path: Path = ENV_PATH) -> None:
+    """อ่านค่าตัวแปร (เช่น SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL) จากไฟล์ .env เข้าสู่ os.environ"""
+    if not env_path.is_file():
+        return
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+
+
+load_env_file()
 
 
 def get_last_alert_time(camera_id: str) -> float:
@@ -52,7 +68,8 @@ def send_email_alert(
         print(f"[ข้าม] กล้อง {camera_id} เพิ่งแจ้งเตือนไปเมื่อ {now - last_time:.1f} วินาทีก่อน (cooldown={cooldown_sec}s)")
         return False
 
-    # อ่านค่าตั้งต้นของเซิร์ฟเวอร์อีเมลจากพารามิเตอร์หรือตัวแปรแวดล้อม (รองรับ Gmail เป็นค่าเริ่มต้น)
+    # อ่านค่าตั้งต้นของเซิร์ฟเวอร์อีเมลจากพารามิเตอร์หรือตัวแปรแวดล้อม/.env (รองรับ Gmail เป็นค่าเริ่มต้น)
+    load_env_file()
     host = smtp_host or os.environ.get("SMTP_HOST", "smtp.gmail.com")
     port = int(smtp_port or os.environ.get("SMTP_PORT", "465" if use_ssl else "587"))
     user = smtp_user or os.environ.get("SMTP_USER", "")
