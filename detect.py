@@ -1,7 +1,10 @@
 """สคริปต์ตรวจจับ ยืนยันอุบัติเหตุ แยกประเภทการชน และแจ้งเตือนพร้อมสถานที่-เวลา (YOLO26m + Stage 2A/2B + alert.py)"""
 
 import argparse
+from collections import Counter
 import os
+import smtplib
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +22,7 @@ YOLO_WEIGHTS = Path("models/yolo26m_best.pt")                         # โม�
 CLS_WEIGHTS = Path("models/shufflenet_v2_best.pt")                    # โมเดล Stage 2A (ยืนยันอุบัติเหตุความแม่นยำสูง)
 SUBTYPE_CLS_WEIGHTS = Path("models/multiclass/shufflenet_v2_best.pt") # โมเดล Stage 2B เสริม (แยกประเภทการชน 3 แบบ)
 SNAPSHOT_DIR = Path("results/alert_snapshots")                        # โฟลเดอร์บันทึกภาพหลักฐานพร้อมแถบข้อมูล
+DEFAULT_YOLO_CONF = 0.35                                              # ค่า conf เหมาะสมสุดจากชุด Val ใน yolo_metrics.json
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 BOX_LABELS = {"1_rear_end": "REAR-END", "2_t_bone": "T-BONE", "3_sideswipe": "SIDESWIPE", "1_accident": "ACCIDENT"}
 EMAIL_LABELS = {
@@ -30,6 +34,39 @@ EMAIL_LABELS = {
 def default_cls_conf(classes: list[str]) -> float:
     """เกณฑ์ความมั่นใจเริ่มต้นของ Stage 2 (0.60 สำหรับหลายคลาส 4 ประเภท / 0.70 สำหรับ 2 คลาส)"""
     return 0.60 if len(classes) > 2 else 0.70
+
+
+def _validate_conf(name: str, value: float | None) -> float | None:
+    """ตรวจสอบว่าค่าเกณฑ์ความมั่นใจอยู่ในช่วง [0.0, 1.0] และไม่ใช่ NaN/Inf"""
+    if value is None:
+        return None
+    val = float(value)
+    if not np.isfinite(val) or not (0.0 <= val <= 1.0):
+        raise ValueError(f"{name} ต้องอยู่ในช่วง 0.0 ถึง 1.0 (ได้รับ {value!r})")
+    return val
+
+
+def _draw_bbox_pill(canvas: np.ndarray, box: tuple[int, int, int, int], box_tag: str, prob: float) -> None:
+    """วาดกรอบแดงพร้อมป้ายพื้นแดงตัวอักษรขาว (ใช้ซ้ำได้ทั้งเฟรมเดี่ยวและภาพยืนยันเฉลี่ยข้ามเฟรม)"""
+    _, img_w = canvas.shape[:2]
+    x1, y1, x2, y2 = box
+    cv2.rectangle(canvas, (x1, y1), (x2, y2), (0, 0, 255), 3)
+    lbl = f"{_ascii_safe(box_tag, 'ACCIDENT')} {float(prob):.1%}"
+    (lw, lh), base = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.72, 2)
+    lx1, ly2 = max(0, min(x1, img_w - lw - 10)), max(lh + base + 8, y1)
+    cv2.rectangle(canvas, (lx1, ly2 - lh - base - 8), (min(img_w, lx1 + lw + 10), ly2), (0, 0, 220), -1)
+    cv2.putText(canvas, lbl, (lx1 + 5, ly2 - base - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+
+
+def _unique_snap_tag(img_file: Path, stem_counts: Counter, used_tags: set[str]) -> str:
+    """สร้างชื่อท้ายภาพหลักฐานไม่ให้ชนกันเมื่อโฟลเดอร์มีไฟล์ชื่อเดียวกันคนละนามสกุล (เช่น x.jpg กับ x.png)"""
+    base = f"{img_file.stem}_{img_file.suffix.lstrip('.').lower()}" if stem_counts[img_file.stem.lower()] > 1 else img_file.stem
+    tag, idx = base, 2
+    while tag.lower() in used_tags:
+        tag = f"{base}_{idx}"
+        idx += 1
+    used_tags.add(tag.lower())
+    return tag
 
 
 def read_image_bgr(path: Path) -> np.ndarray | None:
@@ -124,8 +161,19 @@ def _unpack_classifier(loaded) -> tuple:
     return loaded if len(loaded) == 4 else (*loaded, None)
 
 
+def _peek_checkpoint_classes(path: Path) -> list[str] | None:
+    """อ่านรายชื่อคลาสจากไฟล์ checkpoint .pt (คืน None หากไม่ใช่ checkpoint ที่สมบูรณ์)"""
+    try:
+        ckpt = torch.load(path, map_location="cpu", weights_only=True)
+        if isinstance(ckpt, dict) and isinstance(ckpt.get("classes"), (list, tuple)):
+            return list(ckpt["classes"])
+    except Exception:
+        return None
+    return None
+
+
 def _resolve_subtype_path(subtype_cls_weights: str | Path | None, primary_classes: list[str]) -> Path | None:
-    """เลือกโมเดล Stage 2B อัตโนมัติเมื่อ Stage 2A เป็น 2 คลาสและพบ models/multiclass/shufflenet_v2_best.pt"""
+    """เลือกและตรวจว่าโมเดล Stage 2B มีมากกว่า 2 คลาส (อัตโนมัติเมื่อ Stage 2A เป็น 2 คลาส)"""
     if subtype_cls_weights is not None:
         raw = str(subtype_cls_weights).strip()
         if not raw or raw.lower() in {"none", "off", "false"}:
@@ -133,8 +181,14 @@ def _resolve_subtype_path(subtype_cls_weights: str | Path | None, primary_classe
         path = Path(raw)
         if not path.is_file():
             raise FileNotFoundError(f"ไม่พบไฟล์โมเดล Stage 2B (Subtype): {path}")
+        sub_classes = _peek_checkpoint_classes(path)
+        if sub_classes is not None and len(sub_classes) <= 2:
+            raise ValueError(f"โมเดล Stage 2B (Subtype) ต้องมีมากกว่า 2 คลาส (พบ {sub_classes})")
         return path
-    return SUBTYPE_CLS_WEIGHTS if (len(primary_classes) == 2 and SUBTYPE_CLS_WEIGHTS.is_file()) else None
+    if len(primary_classes) == 2 and SUBTYPE_CLS_WEIGHTS.is_file():
+        sub_classes = _peek_checkpoint_classes(SUBTYPE_CLS_WEIGHTS)
+        return SUBTYPE_CLS_WEIGHTS if (sub_classes is None or len(sub_classes) > 2) else None
+    return None
 
 
 def summarize_probs(probs: np.ndarray, classes: list[str]) -> tuple[float, str, float]:
@@ -159,17 +213,20 @@ def classify_crop(crop_bgr, cls_model, cls_tf, classes: list[str], device: str) 
 @torch.no_grad()
 def check_frame(
     frame_bgr, yolo_model, cls_model, cls_tf, classes: list[str], device: str,
-    yolo_conf: float = 0.40, cls_conf: float | None = None, return_probs: bool = False,
+    yolo_conf: float = DEFAULT_YOLO_CONF, cls_conf: float | None = None, return_probs: bool = False,
     subtype_model=None, subtype_tf=None, subtype_classes: list[str] | None = None, return_details: bool = False,
 ):
-    """ตรวจ 1 เฟรม: Stage 1 หากกรอบ -> ตัดครอป +20% -> Stage 2A ยืนยัน -> Stage 2B แยกประเภทการชน (ถ้ามี)"""
+    """ตรวจ 1 เฟรม: Stage 1 หากกรอบ -> ครอป +20% ให้ Stage 2A ยืนยัน -> ส่งภาพเต็มเฟรมให้ Stage 2B แยกประเภทการชน"""
+    yolo_conf = _validate_conf("yolo_conf", yolo_conf)
+    cls_conf = _validate_conf("cls_conf", cls_conf)
     img_h, img_w = frame_bgr.shape[:2]
     annotated = frame_bgr.copy()
     threshold = default_cls_conf(classes) if cls_conf is None else cls_conf
     results = yolo_model.predict(frame_bgr, conf=yolo_conf, device=device, verbose=False)
 
     found, best_prob, best_cls = False, 0.0, (classes[1] if len(classes) == 2 else "1_accident")
-    best_probs = best_sub_probs = best_s1_conf = None
+    best_probs = best_sub_probs = best_s1_conf = sub_probs_frame = None
+    matched_boxes: list[tuple[int, int, int, int]] = []
 
     for box in (results[0].boxes if (results and results[0].boxes is not None) else ()):
         x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
@@ -180,7 +237,7 @@ def check_frame(
         raw_conf = getattr(box, "conf", None)
         yolo_box_conf = float(raw_conf[0].item()) if raw_conf is not None else None
 
-        # ตัดภาพเฉพาะจุดชนพร้อมขยายขอบบริบทเพิ่มด้านละ 20% ให้ Stage 2 ตรวจสอบ
+        # ตัดภาพเฉพาะจุดชนพร้อมขยายขอบบริบทเพิ่มด้านละ 20% ให้ Stage 2A ตรวจสอบ (ตรงโดเมนชุดเทรนครอป)
         cx1, cy1 = max(0, int(x1 - 0.20 * bw)), max(0, int(y1 - 0.20 * bh))
         cx2, cy2 = min(img_w, int(x2 + 0.20 * bw)), min(img_h, int(y2 + 0.20 * bh))
         crop_bgr = frame_bgr[cy1:cy2, cx1:cx2]
@@ -193,26 +250,24 @@ def check_frame(
             continue
 
         found, sub_probs = True, None
+        matched_boxes.append((x1, y1, x2, y2))
+        # ส่งภาพเต็มเฟรม (frame_bgr) ให้ Stage 2B เพื่อให้ตรงโดเมน full-frame ของชุดเทรน cls_multiclass
         if subtype_model is not None and subtype_tf is not None and subtype_classes:
-            sub_probs = predict_crop_probs(crop_bgr, subtype_model, subtype_tf, device)
+            if sub_probs_frame is None:
+                sub_probs_frame = predict_crop_probs(frame_bgr, subtype_model, subtype_tf, device)
+            sub_probs = sub_probs_frame
             _, pred_cls, _ = summarize_probs(sub_probs, subtype_classes)
         if acc_prob > best_prob:
             best_prob, best_cls, best_probs, best_sub_probs, best_s1_conf = acc_prob, pred_cls, probs, sub_probs, yolo_box_conf
 
-        # วาดกรอบแดงพร้อมป้ายพื้นแดงตัวอักษรขาวให้อ่านชัดทุกสภาพแสง
-        cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 3)
-        lbl = f"{_ascii_safe(BOX_LABELS.get(pred_cls, pred_cls.upper()), 'ACCIDENT')} {acc_prob:.1%}"
-        (lw, lh), base = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.72, 2)
-        lx1, ly2 = max(0, min(x1, img_w - lw - 10)), max(lh + base + 8, y1)
-        cv2.rectangle(annotated, (lx1, ly2 - lh - base - 8), (min(img_w, lx1 + lw + 10), ly2), (0, 0, 220), -1)
-        cv2.putText(annotated, lbl, (lx1 + 5, ly2 - base - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+        _draw_bbox_pill(annotated, (x1, y1, x2, y2), BOX_LABELS.get(pred_cls, pred_cls.upper()), acc_prob)
 
     email_label = EMAIL_LABELS.get(best_cls, best_cls)
     box_tag = _ascii_safe(BOX_LABELS.get(best_cls, best_cls.upper()), "ACCIDENT")
     if return_details:
         return {
             "found": found, "prob": best_prob, "cls_key": best_cls, "box_tag": box_tag, "label": email_label,
-            "annotated": annotated, "probs": best_probs, "subtype_probs": best_sub_probs, "stage1_conf": best_s1_conf,
+            "annotated": annotated, "boxes": matched_boxes, "probs": best_probs, "subtype_probs": best_sub_probs, "stage1_conf": best_s1_conf,
         }
     res = (found, best_prob, email_label, annotated)
     return (*res, best_probs) if return_probs else res
@@ -221,7 +276,7 @@ def check_frame(
 def run_detect(
     source: str, email_to: str | None = None, camera_id: str = "cam_01",
     yolo_weights: Path | None = None, cls_weights: Path | None = None,
-    yolo_conf: float = 0.40, cls_conf: float | None = None, confirm_frames: int = 3,
+    yolo_conf: float = DEFAULT_YOLO_CONF, cls_conf: float | None = None, confirm_frames: int = 3,
     cooldown_sec: float = 15.0, smtp_user: str | None = None, use_ssl: bool = False,
     dry_run: bool = False, device: str | None = None, output_dir: Path | None = None,
     subtype_cls_weights: str | Path | None = None, location: str | None = None,
@@ -229,6 +284,8 @@ def run_detect(
     cameras_path: str | Path = CAMERAS_PATH, log_path: str | Path | None = None,
 ) -> dict:
     """โหลดโมเดล Stage 1 + 2A (+ 2B เสริม) ตรวจจับ แปะแถบหลักฐาน และส่งแจ้งเตือนพร้อมสถานที่-เวลา"""
+    yolo_conf = _validate_conf("yolo_conf", yolo_conf)
+    cls_conf = _validate_conf("cls_conf", cls_conf)
     yolo_path = YOLO_WEIGHTS if yolo_weights is None else Path(yolo_weights)
     cls_path = CLS_WEIGHTS if cls_weights is None else Path(cls_weights)
     snap_dir = SNAPSHOT_DIR if output_dir is None else Path(output_dir)
@@ -243,10 +300,12 @@ def run_detect(
     dev = select_device(device)
     yolo_model = YOLO(str(yolo_path))
     cls_model, cls_tf, classes, ckpt_th = _unpack_classifier(load_classifier(cls_path, dev))
-    threshold = cls_conf if cls_conf is not None else (ckpt_th if ckpt_th is not None else default_cls_conf(classes))
+    threshold = _validate_conf("cls_conf", cls_conf if cls_conf is not None else (ckpt_th if ckpt_th is not None else default_cls_conf(classes)))
 
     sub_path = _resolve_subtype_path(subtype_cls_weights, classes)
     sub_model, sub_tf, sub_classes = _unpack_classifier(load_classifier(sub_path, dev))[:3] if sub_path else (None, None, None)
+    if sub_classes is not None and len(sub_classes) <= 2:
+        raise ValueError(f"โมเดล Stage 2B (Subtype) ต้องมีมากกว่า 2 คลาส (พบ {sub_classes})")
     res_loc, res_lat, res_lon, _ = resolve_location_fields(camera_id, location, lat, lon, cameras_path)
     safe_cam = "".join("_" if c in '/\\:\r\n\t' else c for c in camera_id).replace("..", "_").strip() or "cam"
     snap_dir.mkdir(parents=True, exist_ok=True)
@@ -257,26 +316,34 @@ def run_detect(
             subtype_model=sub_model, subtype_tf=sub_tf, subtype_classes=sub_classes, return_details=True,
         )
 
-    def _trigger(frame_img, prob: float, acc_type: str, box_tag: str, tag: str, tc: str | None = None, f_idx: int | None = None, s1: float | None = None) -> None:
+    def _trigger(frame_img, prob: float, acc_type: str, box_tag: str, tag: str, tc: str | None = None, f_idx: int | None = None, s1: float | None = None) -> bool:
         ts_ict = datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d %H:%M:%S ICT")
         snap_path = snap_dir / f"{safe_cam}_{tag}.jpg"
         write_image_bgr(snap_path, add_evidence_footer(frame_img, camera_id, box_tag, prob, res_lat, res_lon, ts_ict, tc, f_idx))
         print(f"[ตรวจพบอุบัติเหตุ!] ประเภท: {acc_type} | ความมั่นใจ {prob:.2%}{f' | สถานที่: {res_loc}' if res_loc else ''} | บันทึกภาพที่ {snap_path}")
-        if email_to:
-            send_email_alert(
+        if not email_to:
+            return False
+        try:
+            return bool(send_email_alert(
                 to_email=email_to, accident_type=acc_type, confidence=prob, camera_id=camera_id,
                 image_path=snap_path, smtp_user=smtp_user, use_ssl=use_ssl, cooldown_sec=cooldown_sec,
                 dry_run=dry_run, log_path=log_path, location=res_loc, lat=res_lat, lon=res_lon,
                 cameras_path=cameras_path, video_timecode=tc, frame_index=f_idx, stage1_conf=s1,
-            )
+            ))
+        except (smtplib.SMTPException, OSError) as exc:
+            # ดักข้อผิดพลาด SMTP/เครือข่ายไม่ให้ระบบตรวจจับวิดีโอ/RTSP สะดุดกลางคัน
+            print(f"[คำเตือน] ส่งอีเมลแจ้งเตือนไม่สำเร็จ ({type(exc).__name__}: {exc}) — ทำงานตรวจจับต่อ")
+            return False
 
-    # กรณีที่ 1-2: ภาพนิ่งเดี่ยว หรือ โฟลเดอร์ภาพ (รองรับพาธภาษาไทย)
+    # กรณีที่ 1-2: ภาพนิ่งเดี่ยว หรือ โฟลเดอร์ภาพ (รองรับพาธภาษาไทย และกันชื่อภาพหลักฐานชนกัน)
     if not is_stream and (src_path.is_dir() or (src_path.is_file() and src_path.suffix.lower() in IMAGE_EXTS)):
         is_dir = src_path.is_dir()
         files = sorted(p for p in src_path.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTS) if is_dir else [src_path]
         if not files:
             raise FileNotFoundError(f"ไม่พบไฟล์ภาพในโฟลเดอร์: {src_path}")
-        detected = 0
+        stem_counts, used_tags = Counter(p.stem.lower() for p in files), set()
+        detected = alerts_sent = inspected = 0
+        t0 = time.perf_counter()
         for img_file in files:
             frame = read_image_bgr(img_file)
             if frame is None:
@@ -284,17 +351,29 @@ def run_detect(
                     raise FileNotFoundError(f"ไม่สามารถอ่านไฟล์ภาพได้: {img_file}")
                 print(f"[ข้าม] ไม่สามารถอ่านไฟล์ภาพได้: {img_file.name}")
                 continue
+            inspected += 1
             info = _inspect(frame)
             if info["found"]:
-                _trigger(info["annotated"], info["prob"], info["label"], info["box_tag"], img_file.stem, s1=info["stage1_conf"])
                 detected += 1
+                tag = _unique_snap_tag(img_file, stem_counts, used_tags)
+                if _trigger(info["annotated"], info["prob"], info["label"], info["box_tag"], tag, s1=info["stage1_conf"]):
+                    alerts_sent += 1
             else:
                 print(f"[ปกติ] ไม่พบอุบัติเหตุในภาพ {img_file.name}")
+        elapsed = max(1e-9, time.perf_counter() - t0)
+        avg_ms = (elapsed * 1000.0 / inspected) if inspected > 0 else 0.0
+        avg_fps = (inspected / elapsed) if inspected > 0 else 0.0
         if is_dir:
-            print(f"ประมวลผลโฟลเดอร์เสร็จสิ้น: {len(files)} ภาพ | พบอุบัติเหตุ {detected} ภาพ")
-        return {"mode": "directory" if is_dir else "image", "processed": len(files), "detections": detected, "alerts": detected, "cls_conf": threshold, "subtype_enabled": sub_model is not None}
+            print(f"ประมวลผลโฟลเดอร์เสร็จสิ้น: {len(files)} ภาพ | พบอุบัติเหตุ {detected} ภาพ | แจ้งเตือน {alerts_sent} ครั้ง | เฉลี่ย {avg_ms:.1f} ms/ภาพ ({avg_fps:.1f} FPS)")
+        else:
+            print(f"ประมวลผลภาพเสร็จสิ้น: 1 ภาพ | พบอุบัติเหตุ {detected} | แจ้งเตือน {alerts_sent} | ใช้เวลา {avg_ms:.1f} ms ({avg_fps:.1f} FPS)")
+        return {
+            "mode": "directory" if is_dir else "image", "processed": len(files), "detections": detected,
+            "alerts": alerts_sent, "cls_conf": threshold, "subtype_enabled": sub_model is not None,
+            "avg_ms": round(avg_ms, 2), "fps": round(avg_fps, 2),
+        }
 
-    # กรณีที่ 3: วิดีโอ / กล้อง / RTSP พร้อมเฉลี่ยความน่าจะเป็นข้ามเฟรมยืนยันและคำนวณรหัสเวลาวิดีโอ
+    # กรณีที่ 3: วิดีโอ / กล้อง / RTSP พร้อมเฉลี่ยความน่าจะเป็นข้ามเฟรมยืนยันและวาดป้ายกรอบให้ตรงผลเฉลี่ย
     cap = cv2.VideoCapture(int(source) if source.isdigit() else str(source))
     if not cap.isOpened():
         raise FileNotFoundError(f"ไม่สามารถเปิดวิดีโอได้: {source}")
@@ -302,6 +381,7 @@ def run_detect(
     fps = float(raw_fps) if (raw_fps and np.isfinite(raw_fps) and raw_fps > 0) else 30.0
     frame_idx = streak = detections = alerts_sent = 0
     s_probs, s_sub, s_s1 = [], [], []
+    t0 = time.perf_counter()
     try:
         while True:
             ok, frame = cap.read()
@@ -322,19 +402,33 @@ def run_detect(
                     avg_prob, avg_cls, _ = summarize_probs(np.mean(s_probs, axis=0), classes)
                     if sub_classes and s_sub:
                         _, avg_cls, _ = summarize_probs(np.mean(s_sub, axis=0), sub_classes)
-                    _trigger(
-                        info["annotated"], avg_prob, EMAIL_LABELS.get(avg_cls, avg_cls),
-                        _ascii_safe(BOX_LABELS.get(avg_cls, avg_cls.upper()), "ACCIDENT"),
+                    avg_tag = _ascii_safe(BOX_LABELS.get(avg_cls, avg_cls.upper()), "ACCIDENT")
+                    # วาดกรอบแดงและป้ายชื่อบนภาพยืนยันใหม่ด้วย avg_cls/avg_prob ให้ตรงแถบหลักฐานและอีเมล 100%
+                    if info.get("boxes"):
+                        snap_frame = frame.copy()
+                        for b in info["boxes"]:
+                            _draw_bbox_pill(snap_frame, b, avg_tag, avg_prob)
+                    else:
+                        snap_frame = info["annotated"]
+                    if _trigger(
+                        snap_frame, avg_prob, EMAIL_LABELS.get(avg_cls, avg_cls), avg_tag,
                         f"frame{frame_idx:05d}", format_video_timecode(frame_idx, fps), frame_idx,
                         float(np.mean(s_s1)) if s_s1 else None,
-                    )
-                    alerts_sent += 1
+                    ):
+                        alerts_sent += 1
             else:
                 streak, s_probs, s_sub, s_s1 = 0, [], [], []
     finally:
         cap.release()
-    print(f"ประมวลผลวิดีโอเสร็จสิ้น: {frame_idx} เฟรม | แจ้งเตือน {alerts_sent} ครั้ง")
-    return {"mode": "video", "processed": frame_idx, "detections": detections, "alerts": alerts_sent, "cls_conf": threshold, "subtype_enabled": sub_model is not None}
+    elapsed = max(1e-9, time.perf_counter() - t0)
+    avg_ms = (elapsed * 1000.0 / frame_idx) if frame_idx > 0 else 0.0
+    avg_fps = (frame_idx / elapsed) if frame_idx > 0 else 0.0
+    print(f"ประมวลผลวิดีโอเสร็จสิ้น: {frame_idx} เฟรม | แจ้งเตือน {alerts_sent} ครั้ง | เฉลี่ย {avg_ms:.1f} ms/เฟรม ({avg_fps:.1f} FPS)")
+    return {
+        "mode": "video", "processed": frame_idx, "detections": detections, "alerts": alerts_sent,
+        "cls_conf": threshold, "subtype_enabled": sub_model is not None,
+        "avg_ms": round(avg_ms, 2), "fps": round(avg_fps, 2),
+    }
 
 
 if __name__ == "__main__":
@@ -349,7 +443,7 @@ if __name__ == "__main__":
     p.add_argument("--yolo", dest="yolo_weights", type=Path, default=YOLO_WEIGHTS, help="โมเดล Stage 1 (.pt)")
     p.add_argument("--cls", dest="cls_weights", type=Path, default=CLS_WEIGHTS, help="โมเดล Stage 2A (.pt)")
     p.add_argument("--subtype-cls", dest="subtype_cls_weights", default=None, help="โมเดล Stage 2B (อัตโนมัติถ้ามี multiclass หรือใส่ none เพื่อปิด)")
-    p.add_argument("--yolo-conf", type=float, default=0.40, help="เกณฑ์ความมั่นใจ Stage 1 YOLO")
+    p.add_argument("--yolo-conf", type=float, default=DEFAULT_YOLO_CONF, help="เกณฑ์ความมั่นใจ Stage 1 YOLO (0.0-1.0, ค่าเริ่มต้น 0.35 จาก Val)")
     p.add_argument("--cls-conf", type=float, default=None, help="เกณฑ์ความมั่นใจ Stage 2 (อัตโนมัติ: best_threshold หรือ 0.60/0.70)")
     p.add_argument("--confirm-frames", type=int, default=3, help="จำนวนเฟรมติดกันที่ต้องยืนยันก่อนแจ้งเตือน (วิดีโอ)")
     p.add_argument("--cooldown", dest="cooldown_sec", type=float, default=15.0, help="เวลารอขั้นต่ำก่อนส่งซ้ำ (วินาที)")

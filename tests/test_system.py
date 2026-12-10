@@ -1,14 +1,16 @@
 """ชุดทดสอบอัตโนมัติ (CPU-only) สำหรับระบบตรวจจับ จำแนกประเภทการชน และแจ้งเตือนอุบัติเหตุ"""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 import json
 import os
 from pathlib import Path
 import random
+import smtplib
 import subprocess
 import sys
 from types import SimpleNamespace
+from zoneinfo import ZoneInfoNotFoundError
 
 import cv2
 import numpy as np
@@ -826,6 +828,7 @@ def test_alert_cooldown_dry_run_and_no_secret_leak(tmp_path: Path, monkeypatch: 
 
     # ล้าง RAM cache จำลองการรัน CLI คนละโปรเซส: cooldown จากไฟล์ log ต้องยังกันสแปมได้
     alert.LAST_ALERT_TIME.clear()
+    alert.LAST_DRY_RUN_TIME.clear()
     sent3 = alert.send_email_alert(to_email="ops@example.com", camera_id="cam_alpha", cooldown_sec=30.0, dry_run=True)
     assert sent3 is False
 
@@ -1074,7 +1077,323 @@ def test_gitignore_secret_hygiene_and_requirements():
     tracked = subprocess.run(["git", "ls-files", ".env"], cwd=str(REPO_ROOT), capture_output=True, text=True, check=True)
     assert tracked.stdout.strip() == ""
 
-    # ตรวจว่า requirements.txt ครอบคลุมไลบรารีที่ทั้ง 4 สคริปต์และชุดทดสอบ import จริง
-    req_pkgs = {ln.strip().split("==")[0].split(">=")[0].lower() for ln in (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
-    for pkg in ("torch", "torchvision", "timm", "ultralytics", "opencv-python", "pillow", "numpy", "scikit-learn", "pyyaml", "pytest"):
+    # ตรวจว่า requirements.txt ครอบคลุมไลบรารีที่ทั้ง 4 สคริปต์และชุดทดสอบ import จริง และไม่เหลือแพ็กเกจไม่ได้ใช้
+    assert "models/" in gitignore_lines and "!.env.example" in gitignore_lines
+    tracked_models = subprocess.run(["git", "ls-files", "models"], cwd=str(REPO_ROOT), capture_output=True, text=True, check=True)
+    assert tracked_models.stdout.strip() == ""
+    env_example = REPO_ROOT / ".env.example"
+    assert env_example.is_file()
+    env_example_text = env_example.read_text(encoding="utf-8")
+    for k in ("SMTP_HOST=", "SMTP_PORT=", "SMTP_USER=", "SMTP_PASSWORD=", "ALERT_EMAIL="):
+        assert k in env_example_text
+
+    req_pkgs = {ln.strip().split("==")[0].split(">=")[0].split("<")[0].lower() for ln in (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")}
+    for pkg in ("torch", "torchvision", "timm", "ultralytics", "opencv-python", "pillow", "numpy", "scikit-learn", "pyyaml", "tzdata", "pytest"):
         assert pkg in req_pkgs
+    assert "matplotlib" not in req_pkgs
+
+
+# =====================================================================
+# 5. ทดสอบการเสริมความแข็งแกร่งระดับ IEEE (alert.py & detect.py)
+# =====================================================================
+
+
+def test_alert_zoneinfo_fallback_c0_strip_and_location_gps_clear(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # 1) หากระบบไม่มี tzdata จน ZoneInfo โยน ZoneInfoNotFoundError ต้อง fallback เป็น UTC+7 คงที่และจัดรูปเวลาไทยได้ตรงเดิม
+    monkeypatch.setattr(alert, "ZoneInfo", lambda _name: (_ for _ in ()).throw(ZoneInfoNotFoundError("no tzdata")))
+    fb_tz = alert._load_bangkok_tz()
+    assert fb_tz.utcoffset(None) == timedelta(hours=7)
+    monkeypatch.setattr(alert, "BANGKOK_TZ", fb_tz)
+    thai_be, iso_str = alert.format_bangkok_time(datetime(2026, 12, 10, 0, 45, 29, tzinfo=timezone.utc))
+    assert thai_be == "10/12/2569 07:45:29 น. (UTC+7)"
+    assert iso_str == "2026-12-10T07:45:29+07:00"
+
+    # 2) _clean_header ต้องลบอักขระควบคุม C0 และ DEL ทุกตัว (\x00-\x1f, \x7f) แต่คงภาษาไทยครบ
+    cleaned = alert._clean_header("ชนท้าย\x00\x07\x1b[31m\r\n\t\x7fแยกเกษตร")
+    assert all(ord(ch) >= 32 and ord(ch) != 127 for ch in cleaned)
+    assert "ชนท้าย" in cleaned and "แยกเกษตร" in cleaned
+
+    # 3) เมื่อระบุ --location เองที่ไม่ตรงกับ cam_01 โดยไม่ให้ --lat/--lon ต้องล้าง GPS ของ cam_01 ไม่ให้ติดไปผิดสถานที่
+    cams_file = REPO_ROOT / "cameras.json"
+    loc, lat, lon, url = alert.resolve_location_fields("cam_01", location="สี่แยกบางนา ชลบุรี", cameras_path=cams_file)
+    assert loc == "สี่แยกบางนา ชลบุรี"
+    assert lat is None and lon is None and url is None
+
+    # หากระบุ location เดียวกับ cam_01 หรือไม่ระบุ location เลย ต้องยังดึง GPS ของ cam_01 ได้ปกติ
+    loc_same, lat_same, lon_same, url_same = alert.resolve_location_fields(
+        "cam_01", location="แยกเกษตร ถนนพหลโยธิน กรุงเทพมหานคร", cameras_path=cams_file
+    )
+    assert loc_same == "แยกเกษตร ถนนพหลโยธิน กรุงเทพมหานคร"
+    assert lat_same == pytest.approx(13.8403, abs=1e-4) and lon_same == pytest.approx(100.5766, abs=1e-4)
+    assert url_same == "https://maps.google.com/?q=13.840300,100.576600"
+
+    # ตรวจผ่าน build_alert_message ด้วยว่าไม่มีลิงก์ Google Maps ของกรุงเทพฯ ติดมากับสถานที่อื่น
+    msg, _ = alert.build_alert_message(
+        sender="bot@example.com", to_email="ops@example.com", accident_type="accident",
+        confidence=0.91, camera_id="cam_01", timestamp=thai_be, location="สี่แยกบางนา ชลบุรี", cameras_path=cams_file,
+    )
+    body = msg.get_body(preferencelist=("plain",)).get_content()
+    assert "สี่แยกบางนา ชลบุรี" in body and "พิกัด GPS: ไม่ระบุ" in body and "13.840300" not in body
+
+
+def test_alert_malformed_jsonl_oserror_0600_and_dry_run_cooldown_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # 1) ทดสอบ get_last_alert_time กับบรรทัด JSONL พังหลายแบบ: non-dict, epoch_time: null/bool/nan, และ OSError
+    bad_log = tmp_path / "malformed.jsonl"
+    bad_log.write_text(
+        "\n".join([
+            json.dumps({"camera_id": "cam_m", "epoch_time": 1234.5, "dry_run": False}),
+            "null",
+            "[1, 2, 3]",
+            '"just a string"',
+            "{broken json",
+            json.dumps({"camera_id": "cam_m", "epoch_time": None, "dry_run": False}),
+            json.dumps({"camera_id": "cam_m", "epoch_time": True, "dry_run": False}),
+            json.dumps({"camera_id": "cam_m", "epoch_time": "not-a-num", "dry_run": False}),
+            json.dumps({"camera_id": "cam_m", "epoch_time": 9999.0, "dry_run": True}),
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    alert.LAST_ALERT_TIME.clear()
+    alert.LAST_DRY_RUN_TIME.clear()
+    # โหมดส่งจริง (include_dry_run=False) ต้องข้าม dry_run:true (9999.0) และบรรทัดพัง แล้วคืน 1234.5
+    assert alert.get_last_alert_time("cam_m", bad_log, include_dry_run=False) == pytest.approx(1234.5)
+    # โหมด dry_run (include_dry_run=True) อ่านค่าล่าสุดรวม dry_run (9999.0) ได้
+    assert alert.get_last_alert_time("cam_m", bad_log, include_dry_run=True) == pytest.approx(9999.0)
+
+    # ทดสอบ OSError (เช่น อ่านไฟล์ไม่ได้) ต้องไม่ crash และคืน 0.0
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(OSError("perm denied")))
+    assert alert.get_last_alert_time("cam_m", bad_log) == 0.0
+    monkeypatch.undo()
+
+    # 2) ทดสอบ dry_run=True ไม่ทำให้ live cooldown สกปรก + สิทธิ์ไฟล์ log เป็น 0600
+    iso_log = tmp_path / "isolated_alerts.jsonl"
+    monkeypatch.setattr(alert, "LOG_PATH", iso_log)
+    monkeypatch.setattr(alert, "ENV_PATH", tmp_path / "no.env")
+    alert.LAST_ALERT_TIME.clear()
+    alert.LAST_DRY_RUN_TIME.clear()
+
+    assert alert.send_email_alert(to_email="ops@example.com", camera_id="cam_iso", cooldown_sec=60.0, dry_run=True) is True
+    assert "cam_iso" not in alert.LAST_ALERT_TIME
+    if os.name == "posix":
+        assert (iso_log.stat().st_mode & 0o777) == 0o600
+
+    # ส่งจริงทันทีหลัง dry_run บนกล้องเดิมภายใน cooldown 60s ต้องส่งผ่านได้ (ไม่ถูก dry_run บล็อก)
+    sent_live = []
+
+    class _FakeSMTP:
+        def __init__(self, host, port, timeout=15):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def starttls(self, context=None):
+            pass
+
+        def login(self, u, p):
+            pass
+
+        def send_message(self, m):
+            sent_live.append(m["To"])
+
+    monkeypatch.setattr(alert.smtplib, "SMTP", _FakeSMTP)
+    assert alert.send_email_alert(
+        to_email="ops@example.com", camera_id="cam_iso", smtp_user="bot@example.com",
+        smtp_password="fake", cooldown_sec=60.0, dry_run=False,
+    ) is True
+    assert sent_live == ["ops@example.com"]
+    assert "cam_iso" in alert.LAST_ALERT_TIME
+
+    # ส่งจริงซ้ำทันทีภายใน cooldown 60s ต้องถูกบล็อก (ทั้งจาก RAM และหลังล้าง RAM cache จาก JSONL)
+    assert alert.send_email_alert(
+        to_email="ops@example.com", camera_id="cam_iso", smtp_user="bot@example.com",
+        smtp_password="fake", cooldown_sec=60.0, dry_run=False,
+    ) is False
+    alert.LAST_ALERT_TIME.clear()
+    assert alert.send_email_alert(
+        to_email="ops@example.com", camera_id="cam_iso", smtp_user="bot@example.com",
+        smtp_password="fake", cooldown_sec=60.0, dry_run=False,
+    ) is False
+
+
+def test_detect_smtp_survival_alert_counting_collision_and_conf_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    assert detect.DEFAULT_YOLO_CONF == pytest.approx(0.35)
+    img_dir = tmp_path / "collide_dir"
+    # สร้างไฟล์ชื่อเดียวกันคนละนามสกุล (scene.jpg และ scene.png) เพื่อตรวจการกันชื่อ snapshot ชนกัน
+    _make_dummy_image(img_dir / "scene.jpg", (40, 80, 120), (240, 180))
+    _make_dummy_image(img_dir / "scene.png", (90, 120, 60), (240, 180))
+    fake_w = tmp_path / "dummy.pt"
+    fake_w.write_bytes(b"pt")
+    tf = train_classifier.get_transforms("shufflenet_v2", is_train=False)
+    mc_classes = ["0_normal", "1_rear_end", "2_t_bone", "3_sideswipe"]
+
+    monkeypatch.setattr(detect, "YOLO", lambda *a, **k: _FakeYolo([[30, 30, 180, 150]]))
+    monkeypatch.setattr(detect, "load_classifier", lambda *a, **k: (_ConstantLogitsModel([0.0, 3.0, 0.0, 0.0]), tf, mc_classes))
+
+    # 1) ตรวจการ validate ช่วงค่า yolo_conf และ cls_conf
+    for bad_val in (-0.01, 1.01, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            detect.run_detect(source=str(img_dir), yolo_weights=fake_w, cls_weights=fake_w, yolo_conf=bad_val, device="cpu")
+        with pytest.raises(ValueError):
+            detect.run_detect(source=str(img_dir), yolo_weights=fake_w, cls_weights=fake_w, cls_conf=bad_val, device="cpu")
+
+    # 2) กรณี SMTPException และ OSError ต้องไม่ crash ลูป และต้องนับ alerts = 0 ขณะที่ detections = 2 + ชื่อไฟล์ไม่ทับกัน
+    for exc_obj in (smtplib.SMTPServerDisconnected("conn dropped"), OSError("network unreachable")):
+        out_dir = tmp_path / f"snaps_{type(exc_obj).__name__}"
+        monkeypatch.setattr(detect, "send_email_alert", lambda **kw: (_ for _ in ()).throw(exc_obj))
+        res = detect.run_detect(
+            source=str(img_dir), email_to="ops@example.com", camera_id="cam_net",
+            yolo_weights=fake_w, cls_weights=fake_w, dry_run=False, device="cpu", output_dir=out_dir,
+        )
+        assert res["processed"] == 2 and res["detections"] == 2 and res["alerts"] == 0
+        assert res["avg_ms"] >= 0.0 and res["fps"] >= 0.0
+        assert (out_dir / "cam_net_scene_jpg.jpg").is_file()
+        assert (out_dir / "cam_net_scene_png.jpg").is_file()
+
+    # 3) กรณี email_to=None ต้องได้ detections = 2 แต่ alerts = 0
+    res_no_email = detect.run_detect(
+        source=str(img_dir), email_to=None, camera_id="cam_no_mail",
+        yolo_weights=fake_w, cls_weights=fake_w, device="cpu", output_dir=tmp_path / "snaps_no_mail",
+    )
+    assert res_no_email["detections"] == 2 and res_no_email["alerts"] == 0
+
+    # 4) กรณี cooldown บล็อกภาพที่ 2 ต้องได้ detections = 2 แต่ alerts = 1
+    cd_log = tmp_path / "cd_detect.jsonl"
+    monkeypatch.setattr(alert, "LOG_PATH", cd_log)
+    monkeypatch.setattr(alert, "ENV_PATH", tmp_path / "no.env")
+    monkeypatch.setattr(detect, "send_email_alert", alert.send_email_alert)
+    alert.LAST_ALERT_TIME.clear()
+    alert.LAST_DRY_RUN_TIME.clear()
+    res_cd = detect.run_detect(
+        source=str(img_dir), email_to="ops@example.com", camera_id="cam_cd",
+        yolo_weights=fake_w, cls_weights=fake_w, cooldown_sec=60.0, dry_run=True,
+        device="cpu", output_dir=tmp_path / "snaps_cd", log_path=cd_log,
+    )
+    assert res_cd["detections"] == 2 and res_cd["alerts"] == 1
+
+    # 5) กรณีโหมดวิดีโอเกิด SMTPException ระหว่างยืนยันเฟรมต้องไม่ crash ลูป และประมวลผลจนจบคลิป
+    vid_path = tmp_path / "smtp_err.mp4"
+    writer = cv2.VideoWriter(str(vid_path), cv2.VideoWriter_fourcc(*"mp4v"), 5.0, (160, 120))
+    assert writer.isOpened()
+    for _ in range(4):
+        writer.write(np.full((120, 160, 3), 70, dtype=np.uint8))
+    writer.release()
+    monkeypatch.setattr(detect, "send_email_alert", lambda **kw: (_ for _ in ()).throw(smtplib.SMTPException("smtp down")))
+    res_vid_err = detect.run_detect(
+        source=str(vid_path), email_to="ops@example.com", camera_id="cam_vid_err",
+        yolo_weights=fake_w, cls_weights=fake_w, confirm_frames=2, dry_run=False,
+        device="cpu", output_dir=tmp_path / "snaps_vid_err",
+    )
+    assert res_vid_err["mode"] == "video" and res_vid_err["processed"] == 4
+    assert res_vid_err["detections"] == 4 and res_vid_err["alerts"] == 0
+
+
+def test_detect_stage2b_full_frame_parity_and_subtype_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # 1) ตรวจว่า Stage 2A ได้รับภาพครอป +20% (112x112) ส่วน Stage 2B ได้รับภาพเต็มเฟรม (320x240)
+    frame = np.full((240, 320, 3), (255, 0, 0), dtype=np.uint8)  # พื้นหลังน้ำเงิน
+    frame[90:170, 120:200] = (0, 0, 255)                        # กรอบอุบัติเหตุ 80x80 สีแดง
+    seen_s2a_sizes, seen_s2b_sizes = [], []
+    base_tf = train_classifier.get_transforms("shufflenet_v2", is_train=False)
+
+    def _rec_s2a(pil_img):
+        seen_s2a_sizes.append(pil_img.size)
+        return base_tf(pil_img)
+
+    def _rec_s2b(pil_img):
+        seen_s2b_sizes.append(pil_img.size)
+        return base_tf(pil_img)
+
+    yolo_two_boxes = _FakeYolo([[120, 90, 200, 170], [125, 95, 205, 175]])
+    bin_model = _ConstantLogitsModel([-2.0, 3.5])
+    sub_model = _ConstantLogitsModel([-1.0, 0.1, 3.2, 0.2])  # 2_t_bone
+    info = detect.check_frame(
+        frame, yolo_two_boxes, bin_model, _rec_s2a, ["0_normal", "1_accident"], "cpu",
+        subtype_model=sub_model, subtype_tf=_rec_s2b,
+        subtype_classes=["0_normal", "1_rear_end", "2_t_bone", "3_sideswipe"],
+        return_details=True,
+    )
+    assert info["found"] is True and info["cls_key"] == "2_t_bone"
+    assert len(seen_s2a_sizes) == 2 and all(sz == (112, 112) for sz in seen_s2a_sizes)
+    assert seen_s2b_sizes == [(320, 240)]  # ส่งภาพเต็มเฟรมและรันครั้งเดียวต่อเฟรม
+
+    # 2) ตรวจ _resolve_subtype_path ปฏิเสธ checkpoint 2 คลาส (ต้องมี >2 คลาส)
+    m2 = train_classifier.build_model("shufflenet_v2", num_classes=2, pretrained=False)
+    bad_sub = tmp_path / "binary_not_subtype.pt"
+    torch.save({"model_name": "shufflenet_v2", "classes": ["0_normal", "1_accident"], "state_dict": m2.state_dict()}, bad_sub)
+    with pytest.raises(ValueError, match="มากกว่า 2 คลาส"):
+        detect._resolve_subtype_path(bad_sub, ["0_normal", "1_accident"])
+
+    # กรณี auto-discovery พบไฟล์ 2 คลาสต้องไม่เลือกมาเป็น Stage 2B
+    monkeypatch.setattr(detect, "SUBTYPE_CLS_WEIGHTS", bad_sub)
+    assert detect._resolve_subtype_path(None, ["0_normal", "1_accident"]) is None
+
+
+def test_detect_video_snapshot_bbox_pill_parity_on_avg_cls_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # จำลองคลิป 3 เฟรมที่เฟรม 1-2 เป็น REAR-END ชัด แต่เฟรม 3 สวิงไป SIDESWIPE
+    # ป้ายบนกรอบสีแดงในภาพ snapshot ที่บันทึกต้องถูกวาดใหม่เป็น REAR-END (ตรงกับค่าเฉลี่ย) ไม่ค้างคำว่า SIDESWIPE
+    vid_path = tmp_path / "parity_clip.mp4"
+    writer = cv2.VideoWriter(str(vid_path), cv2.VideoWriter_fourcc(*"mp4v"), 5.0, (200, 140))
+    assert writer.isOpened()
+    for i in range(3):
+        writer.write(np.full((140, 200, 3), 50 + i * 20, dtype=np.uint8))
+    writer.release()
+
+    # อ่านเฟรม 3 จริงจากไฟล์วิดีโอเพื่อใช้วาดภาพเปรียบเทียบแบบ pixel-exact
+    cap = cv2.VideoCapture(str(vid_path))
+    decoded_frames = []
+    while True:
+        ok, fr = cap.read()
+        if not ok:
+            break
+        decoded_frames.append(fr)
+    cap.release()
+    assert len(decoded_frames) == 3
+    frame3 = decoded_frames[2]
+
+    seq_logits = [
+        [-2.0, 4.0, 0.0, 0.0],  # เฟรม 1: REAR-END
+        [-2.0, 4.0, 0.0, 0.0],  # เฟรม 2: REAR-END
+        [-2.0, 1.0, 0.0, 3.0],  # เฟรม 3: SIDESWIPE เด่นในเฟรมเดี่ยว แต่ค่าเฉลี่ย 3 เฟรมยังเป็น REAR-END
+    ]
+    seq_model = _SequenceLogitsModel(seq_logits)
+    tf = train_classifier.get_transforms("shufflenet_v2", is_train=False)
+    mc_classes = ["0_normal", "1_rear_end", "2_t_bone", "3_sideswipe"]
+    fake_w = tmp_path / "dummy.pt"
+    fake_w.write_bytes(b"pt")
+
+    saved_uncompressed = []
+    real_write = detect.write_image_bgr
+
+    def _capture_write(path: Path, img_bgr: np.ndarray) -> bool:
+        saved_uncompressed.append(img_bgr.copy())
+        return real_write(path, img_bgr)
+
+    monkeypatch.setattr(detect, "YOLO", lambda *a, **k: _FakeYolo([[20, 30, 170, 120]]))
+    monkeypatch.setattr(detect, "load_classifier", lambda *a, **k: (seq_model, tf, mc_classes))
+    monkeypatch.setattr(detect, "write_image_bgr", _capture_write)
+    monkeypatch.setattr(detect, "send_email_alert", lambda **kw: True)
+
+    res = detect.run_detect(
+        source=str(vid_path), email_to="ops@example.com", camera_id="cam_par",
+        yolo_weights=fake_w, cls_weights=fake_w, confirm_frames=3, dry_run=True,
+        device="cpu", output_dir=tmp_path / "parity_snaps",
+    )
+    assert res["alerts"] == 1 and len(saved_uncompressed) == 1
+
+    # คำนวณ avg_prob และเปรียบเทียบส่วนบนของภาพ ([:140]) กับภาพที่วาดป้าย REAR-END vs SIDESWIPE
+    probs_list = [torch.softmax(torch.tensor(row, dtype=torch.float32), dim=0).numpy() for row in seq_logits]
+    avg_prob, avg_cls, _ = detect.summarize_probs(np.mean(probs_list, axis=0), mc_classes)
+    f3_prob, f3_cls, _ = detect.summarize_probs(probs_list[2], mc_classes)
+    assert avg_cls == "1_rear_end" and f3_cls == "3_sideswipe"
+
+    expected_top = frame3.copy()
+    detect._draw_bbox_pill(expected_top, (20, 30, 170, 120), "REAR-END", avg_prob)
+    wrong_top = frame3.copy()
+    detect._draw_bbox_pill(wrong_top, (20, 30, 170, 120), "SIDESWIPE", f3_prob)
+
+    actual_top = saved_uncompressed[0][:140]
+    assert np.array_equal(actual_top, expected_top)
+    assert not np.array_equal(actual_top, wrong_top)

@@ -1,12 +1,12 @@
-torch
-torchvision
-timm
-ultralytics
-opencv-python
-Pillow
-numpy
-scikit-learn
-matplotlib
-PyYAML
-pytest
-
+# Tested on Python 3.13.7 (macOS Apple Silicon MPS / CPU)
+torch>=2.15.0,<3.0
+torchvision>=0.29.2,<1.0
+timm>=1.0.31,<2.0
+ultralytics>=8.4.220,<9.0
+opencv-python>=5.1.0,<6.0
+Pillow>=13.0.0,<14.0
+numpy>=2.5.5,<3.0
+scikit-learn>=1.9.1,<2.0
+PyYAML>=6.0.4,<7.0
+tzdata>=2026.6
+pytest>=9.2.0,<10.0

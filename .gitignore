@@ -9,6 +9,7 @@ __pycache__/
 .venv.nosync/
 data/
 models
+models/
 models.nosync/
 *.pt
 results/

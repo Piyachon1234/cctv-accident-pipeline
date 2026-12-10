@@ -4,20 +4,32 @@ import argparse
 import json
 import math
 import os
+import re
 import smtplib
 import ssl
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+
+def _load_bangkok_tz():
+    """โหลดเขตเวลา Asia/Bangkok พร้อม fallback เป็น UTC+7 คงที่เมื่อระบบไม่มี tzdata"""
+    try:
+        return ZoneInfo("Asia/Bangkok")
+    except Exception:
+        return timezone(timedelta(hours=7), name="ICT")
+
 
 # --- ค่าคงที่หลักและสถานะ cooldown ---
 ENV_PATH = Path(".env")                      # ไฟล์เก็บรหัสผ่าน SMTP ในเครื่อง (กันไว้ใน .gitignore)
 LOG_PATH = Path("results/alerts_log.jsonl")  # ไฟล์บันทึกประวัติการแจ้งเตือนทั้งหมด
 CAMERAS_PATH = Path("cameras.json")          # ทะเบียนกล้อง CCTV (ชื่อสถานที่ ถนน จังหวัด พิกัด GPS)
-BANGKOK_TZ = ZoneInfo("Asia/Bangkok")        # เขตเวลาประเทศไทย (UTC+7)
-LAST_ALERT_TIME: dict[str, float] = {}       # จำเวลาแจ้งเตือนล่าสุดของแต่ละกล้องในหน่วยความจำ
+BANGKOK_TZ = _load_bangkok_tz()              # เขตเวลาประเทศไทย (UTC+7 พร้อม fallback ข้ามแพลตฟอร์ม)
+LAST_ALERT_TIME: dict[str, float] = {}       # จำเวลาแจ้งเตือนจริงล่าสุดของแต่ละกล้อง (ไม่ปนกับ dry-run)
+LAST_DRY_RUN_TIME: dict[str, float] = {}     # จำเวลาจำลองแจ้งเตือนของโหมด dry-run แยกต่างหาก
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")   # กรองอักขระควบคุม C0 และ DEL ทุกตัวออกจากหัวอีเมล
 IMAGE_MIME_SUBTYPES = {".png": "png", ".webp": "webp", ".bmp": "bmp", ".gif": "gif", ".jpg": "jpeg", ".jpeg": "jpeg"}
 
 
@@ -42,8 +54,8 @@ load_env_file()
 
 
 def _clean_header(text: str) -> str:
-    """ลบอักขระขึ้นบรรทัดใหม่เพื่อป้องกัน Email Header Injection"""
-    return " ".join(str(text).replace("\r", " ").replace("\n", " ").split())
+    """ลบอักขระควบคุม C0 และ DEL (รวม CR/LF) เพื่อป้องกัน Email Header Injection"""
+    return " ".join(_CTRL_RE.sub(" ", str(text)).split())
 
 
 def _safe_coord(val) -> float | None:
@@ -90,29 +102,45 @@ def resolve_location_fields(
     camera_id: str, location: str | None = None, lat: float | None = None, lon: float | None = None,
     cameras_path: str | Path | None = CAMERAS_PATH,
 ) -> tuple[str | None, float | None, float | None, str | None]:
-    """รวมสถานที่และพิกัด GPS โดยใช้ค่าที่ระบุตรงก่อน และค้นหาจาก cameras.json อัตโนมัติหากไม่ได้ระบุ"""
+    """รวมสถานที่และพิกัด GPS โดยใช้ค่าที่ระบุตรงก่อน (หากระบุ location เองไม่ตรงกล้อง จะไม่ดึงพิกัดกล้องเดิมมาปน)"""
     cam = load_camera_info(camera_id, cameras_path) if (location is None or lat is None or lon is None) else {}
-    res_loc = location if location is not None else cam.get("location")
-    res_lat = _safe_coord(lat) if lat is not None else cam.get("lat")
-    res_lon = _safe_coord(lon) if lon is not None else cam.get("lon")
+    cam_loc = cam.get("location")
+    custom_loc = location is not None and _clean_header(location) != _clean_header(cam_loc or "")
+    res_loc = location if location is not None else cam_loc
+    res_lat = _safe_coord(lat) if lat is not None else (None if custom_loc else cam.get("lat"))
+    res_lon = _safe_coord(lon) if lon is not None else (None if custom_loc else cam.get("lon"))
     return res_loc, res_lat, res_lon, build_maps_url(res_lat, res_lon)
 
 
-def get_last_alert_time(camera_id: str, log_path: Path | None = None) -> float:
-    """อ่านเวลาแจ้งเตือนล่าสุดของกล้องนี้จากทั้ง RAM และไฟล์ log (กันสแปมข้ามโปรเซส CLI)"""
+def get_last_alert_time(camera_id: str, log_path: Path | None = None, include_dry_run: bool = False) -> float:
+    """อ่านเวลาแจ้งเตือนล่าสุดของกล้องนี้จาก RAM และไฟล์ log (แยก dry-run ออกจากการส่งจริงและกันไฟล์เสีย)"""
     clean_cam = _clean_header(camera_id)
-    last_t = max(LAST_ALERT_TIME.get(camera_id, 0.0), LAST_ALERT_TIME.get(clean_cam, 0.0))
+    cache = LAST_DRY_RUN_TIME if include_dry_run else LAST_ALERT_TIME
+    last_t = max(cache.get(camera_id, 0.0), cache.get(clean_cam, 0.0))
+    if include_dry_run:
+        last_t = max(last_t, LAST_ALERT_TIME.get(camera_id, 0.0), LAST_ALERT_TIME.get(clean_cam, 0.0))
     log_file = LOG_PATH if log_path is None else Path(log_path)
-    if log_file.exists():
-        for line in reversed(log_file.read_text(encoding="utf-8").splitlines()):
-            if not line.strip():
+    try:
+        lines = log_file.read_text(encoding="utf-8").splitlines() if log_file.is_file() else []
+    except OSError:
+        return last_t
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+            if not isinstance(rec, dict) or rec.get("camera_id") not in (camera_id, clean_cam):
                 continue
-            try:
-                rec = json.loads(line)
-                if rec.get("camera_id") in (camera_id, clean_cam) and "epoch_time" in rec:
-                    return max(last_t, float(rec["epoch_time"]))
-            except (json.JSONDecodeError, ValueError):
+            if not include_dry_run and bool(rec.get("dry_run", False)):
                 continue
+            raw_t = rec.get("epoch_time")
+            if isinstance(raw_t, bool) or raw_t is None:
+                continue
+            epoch_t = float(raw_t)
+            if math.isfinite(epoch_t):
+                return max(last_t, epoch_t)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
     return last_t
 
 
@@ -184,7 +212,7 @@ def send_email_alert(
     clean_cam = _clean_header(camera_id)
     log_file = LOG_PATH if log_path is None else Path(log_path)
     now = time.time()
-    last_time = get_last_alert_time(clean_cam, log_file)
+    last_time = get_last_alert_time(clean_cam, log_file, include_dry_run=dry_run)
     if cooldown_sec > 0 and now - last_time < cooldown_sec:
         print(f"[ข้าม] กล้อง {clean_cam} เพิ่งแจ้งเตือนไปเมื่อ {now - last_time:.1f} วินาทีก่อน (cooldown={cooldown_sec}s)")
         return False
@@ -228,8 +256,11 @@ def send_email_alert(
             srv.send_message(msg)
         print(f"[ส่งสำเร็จ] ส่งอีเมลแจ้งเตือนไปยัง {msg['To']} เรียบร้อยแล้ว")
 
-    # บันทึกประวัติลง JSONL และอัปเดต cooldown (ห้ามเก็บรหัสผ่านเด็ดขาด)
-    LAST_ALERT_TIME[clean_cam] = now
+    # บันทึกประวัติลง JSONL (ตั้งสิทธิ์ 0600) และอัปเดต cooldown แยกโหมดจริงกับ dry-run (ห้ามเก็บรหัสผ่านเด็ดขาด)
+    if dry_run:
+        LAST_DRY_RUN_TIME[clean_cam] = now
+    else:
+        LAST_ALERT_TIME[clean_cam] = now
     log_file.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "epoch_time": round(now, 3), "timestamp_th": ts_th, "timestamp_iso": ts_iso, "timestamp_utc": ts_utc,
@@ -244,6 +275,10 @@ def send_email_alert(
     }
     with log_file.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    try:
+        os.chmod(log_file, 0o600)
+    except OSError:
+        pass
     return True
 
 

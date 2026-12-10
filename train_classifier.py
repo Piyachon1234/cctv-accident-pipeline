@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import shutil
 import time
 from collections import Counter, defaultdict
@@ -15,7 +16,17 @@ import numpy as np
 import timm
 import torch
 import torch.nn as nn
-from sklearn.metrics import accuracy_score, average_precision_score, confusion_matrix, f1_score, precision_score, recall_score, roc_auc_score
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    matthews_corrcoef,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
 from sklearn.model_selection import GroupShuffleSplit
 from torch.utils.data import DataLoader
 from torchvision import datasets, models, transforms
@@ -41,6 +52,7 @@ NORM_STATS = {
 }
 SEED, DHASH_THRESHOLD, BOOTSTRAP_SAMPLES = 42, 6, 1000
 _POPCOUNT_LUT = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint8)  # ตาราง Popcount สำหรับ Hamming Distance
+_CROP_SUFFIX_RE = re.compile(r"_(?:[an][01]|full)$")  # ส่วนท้ายไฟล์ครอปชุด 2 คลาสสำหรับดึง sample_id เดิม
 
 
 def seed_everything(seed: int = SEED) -> None:
@@ -299,11 +311,158 @@ def audit_and_clean_cls_splits(
 
 
 def _summary_verified(path: Path) -> bool:
-    """ตรวจว่า split_summary.json มีอยู่และยืนยัน zero_leakage_verified=True แล้ว"""
+    """ตรวจว่า split_summary.json มีอยู่และยืนยัน zero_leakage_verified (รวมถึง cross_stage_audit หากมี)"""
     try:
-        return path.is_file() and bool(json.loads(path.read_text(encoding="utf-8")).get("leakage_audit", {}).get("zero_leakage_verified"))
+        if not path.is_file():
+            return False
+        data = json.loads(path.read_text(encoding="utf-8"))
+        within_ok = bool(data.get("leakage_audit", {}).get("zero_leakage_verified"))
+        cross = data.get("cross_stage_audit")
+        return within_ok and (True if cross is None else bool(cross.get("zero_cross_stage_leakage")))
     except (json.JSONDecodeError, OSError):
         return False
+
+
+def _load_sample_to_vid(data_dir: Path | None) -> dict[str, str]:
+    """อ่านตารางแมป sample_id/file_stem -> video_id จาก split_summary.json ของชุดข้อมูล (ถ้ามี)"""
+    if data_dir is None:
+        return {}
+    sf = Path(data_dir) / "split_summary.json"
+    if not sf.is_file():
+        return {}
+    try:
+        raw = json.loads(sf.read_text(encoding="utf-8")).get("sample_to_vid")
+        return dict(raw) if isinstance(raw, dict) else {}
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def _resolve_video_id(spath: str | Path, sample_to_vid: dict[str, str] | None = None) -> str:
+    """ระบุ video_id จริงของไฟล์ภาพจากตาราง sample_to_vid หรือตัดส่วนท้ายเฟรม (_c04/_n00/_pre00)"""
+    stem = Path(spath).stem
+    if sample_to_vid:
+        if stem in sample_to_vid:
+            return sample_to_vid[stem]
+        base = _CROP_SUFFIX_RE.sub("", stem)
+        if base in sample_to_vid:
+            return sample_to_vid[base]
+    return stem.rsplit("_", 1)[0] if "_" in stem else stem
+
+
+def _load_yolo_split_reference(
+    yolo_dir: Path, raw_dir: Path
+) -> tuple[dict[str, str], dict[str, list[tuple[str, str, np.uint64]]]]:
+    """โหลดตาราง vid_to_split และลายนิ้วมือ MD5/dHash ของชุดข้อมูล Stage 1 YOLO เพื่อยึด split ให้ตรงกัน 100%"""
+    if not (yolo_dir / "images" / "test").is_dir():
+        return {}, {}
+    summary_file = yolo_dir / "split_summary.json"
+    summary = json.loads(summary_file.read_text(encoding="utf-8")) if summary_file.is_file() else {}
+    vid_to_split: dict[str, str] = dict(summary.get("vid_to_split", {}))
+    sample_to_vid: dict[str, str] = dict(summary.get("sample_to_vid", {}))
+    if not sample_to_vid and raw_dir.is_dir():
+        for d in sorted(raw_dir.iterdir()):
+            mf = d / "metadata.jsonl"
+            if d.is_dir() and d.name != "caviar_nexar_multiclass" and mf.is_file():
+                for ln in mf.read_text(encoding="utf-8").splitlines():
+                    if ln.strip():
+                        item = json.loads(ln)
+                        sample_to_vid[item["sample_id"]] = item.get("video_id", item["sample_id"])
+
+    yolo_rows: dict[str, list[tuple[str, str, np.uint64]]] = {}
+    for sp in ("train", "val", "test"):
+        rows: list[tuple[str, str, np.uint64]] = []
+        for p in sorted((yolo_dir / "images" / sp).glob("*.jpg")):
+            fp = compute_md5_and_dhash(p)
+            if fp is None:
+                continue
+            vid = sample_to_vid.get(p.stem, p.stem)
+            vid_to_split.setdefault(vid, sp)
+            rows.append((vid, fp[0], fp[1]))
+        yolo_rows[sp] = rows
+    return vid_to_split, yolo_rows
+
+
+def _pair_overlap(
+    rows_a: list[tuple[str, str, np.uint64]], rows_b: list[tuple[str, str, np.uint64]], threshold: int = DHASH_THRESHOLD
+) -> dict:
+    """คำนวณจำนวนการซ้อนทับระหว่างสองชุดข้อมูลครบทั้ง 3 ชั้น (video_id, Exact MD5, dHash<=threshold)"""
+    n_vid = len({r[0] for r in rows_a} & {r[0] for r in rows_b})
+    n_md5 = len({r[1] for r in rows_a} & {r[1] for r in rows_b})
+    ha = np.array([r[2] for r in rows_a], dtype=np.uint64)
+    hb = np.array([r[2] for r in rows_b], dtype=np.uint64)
+    n_dh = len(find_cross_dhash_pairs(ha, hb, threshold=threshold))
+    return {"shared_video_ids": n_vid, "shared_md5": n_md5, "cross_split_dhash_le_6": n_dh}
+
+
+def _audit_cross_stage_leakage(
+    cls_rows: dict[str, list[tuple[str, str, np.uint64]]],
+    yolo_rows: dict[str, list[tuple[str, str, np.uint64]]],
+    threshold: int = DHASH_THRESHOLD,
+) -> dict:
+    """ตรวจสอบการรั่วไหลข้าม Stage (YOLO <-> Binary CLS) ทั้งไปและกลับ ต้องเป็น 0/0/0 ทุกคู่ต่าง split"""
+    checks = {
+        "yolo_test_vs_cls_train_val": _pair_overlap(yolo_rows["test"], cls_rows["train"] + cls_rows["val"], threshold),
+        "cls_test_vs_yolo_train_val": _pair_overlap(cls_rows["test"], yolo_rows["train"] + yolo_rows["val"], threshold),
+        "yolo_val_vs_cls_train": _pair_overlap(yolo_rows["val"], cls_rows["train"], threshold),
+        "cls_val_vs_yolo_train": _pair_overlap(cls_rows["val"], yolo_rows["train"], threshold),
+    }
+    zero_ok = all(v == 0 for pair in checks.values() for v in pair.values())
+    return {**checks, "zero_cross_stage_leakage": zero_ok}
+
+
+def _pin_and_split_binary_records(
+    records: list[dict],
+    yolo_v2sp: dict[str, str],
+    yolo_rows: dict[str, list[tuple[str, str, np.uint64]]],
+    seed: int,
+    threshold: int = DHASH_THRESHOLD,
+) -> tuple[dict[str, list[dict]], dict]:
+    """ยึดคลัสเตอร์ที่มี video_id/MD5/dHash<=6 ตรงกับชุด YOLO ให้อยู่ split เดียวกัน แล้วค่อยแบ่งกลุ่มที่เหลือ 70/15/15"""
+    if not yolo_rows:
+        return group_split_70_15_15(records, seed=seed), {"aligned_to_yolo": False}
+
+    by_cl: dict[str, list[dict]] = defaultdict(list)
+    rec_h = np.array([r["dhash"] for r in records], dtype=np.uint64)
+    rec_matches: list[set[str]] = [set() for _ in records]
+    for sp in ("train", "val", "test"):
+        sp_md5 = {r[1] for r in yolo_rows[sp]}
+        sp_h = np.array([r[2] for r in yolo_rows[sp]], dtype=np.uint64)
+        for i, rec in enumerate(records):
+            if yolo_v2sp.get(rec["video_id"]) == sp or rec["md5"] in sp_md5:
+                rec_matches[i].add(sp)
+        for ri, _ in find_cross_dhash_pairs(rec_h, sp_h, threshold=threshold):
+            rec_matches[ri].add(sp)
+
+    cl_matches: dict[str, set[str]] = defaultdict(set)
+    for rec, mset in zip(records, rec_matches):
+        by_cl[rec["cluster_id"]].append(rec)
+        cl_matches[rec["cluster_id"]].update(mset)
+
+    split_map: dict[str, list[dict]] = {"train": [], "val": [], "test": []}
+    unpinned: list[dict] = []
+    pinned_cnt, conflict_cnt = 0, 0
+    for cid in sorted(by_cl):
+        ms = cl_matches[cid]
+        if len(ms) == 1:
+            split_map[next(iter(ms))].extend(by_cl[cid])
+            pinned_cnt += 1
+        elif len(ms) > 1:
+            conflict_cnt += 1  # ตัดคลัสเตอร์ที่พาดข้ามหลาย split ของ YOLO ออกเพื่อไม่ให้รั่วข้าม Stage
+        else:
+            unpinned.extend(by_cl[cid])
+
+    unpinned_clusters = len({r["cluster_id"] for r in unpinned})
+    if unpinned_clusters >= 3:
+        extra = group_split_70_15_15(unpinned, seed=seed)
+        for sp in ("train", "val", "test"):
+            split_map[sp].extend(extra[sp])
+    elif unpinned:
+        split_map["train"].extend(unpinned)
+
+    return split_map, {
+        "aligned_to_yolo": True, "pinned_clusters": pinned_cnt,
+        "unpinned_clusters": unpinned_clusters, "multi_split_conflicts_removed": conflict_cnt,
+    }
 
 
 def prepare_multiclass_dataset(rebuild: bool = False, seed: int = SEED) -> Path:
@@ -373,14 +532,15 @@ def prepare_multiclass_dataset(rebuild: bool = False, seed: int = SEED) -> Path:
         "clusters_per_split": {s: len(c) for s, c in split_clusters.items()},
         "images_per_split": counts,
         "leakage_audit": {"raw_records_loaded": raw_loaded, "md5_duplicates_removed": md5_dups, **cluster_stats, **post_audit},
+        "sample_to_vid": {p.stem: vid for p, vid in file_to_vid.items() if p.exists()},
     }
     done_flag.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"เตรียมชุดข้อมูลหลายคลาสเสร็จสิ้น (0/0/0 Leakage Verified): {json.dumps(counts, ensure_ascii=False)}")
     return CLS_DIR
 
 
-def prepare_binary_dataset(rebuild: bool = False, seed: int = SEED) -> Path:
-    """สร้างชุดภาพจำแนก 2 คลาส (0_normal / 1_accident) กันข้อมูลรั่ว 3 ชั้นทั้งภาพดิบและภาพครอป"""
+def prepare_binary_dataset(rebuild: bool = False, seed: int = SEED, yolo_dir: Path | None = None) -> Path:
+    """สร้างชุดภาพจำแนก 2 คลาส (0_normal / 1_accident) แบบยึด split ตรงกับ Stage 1 YOLO และกันข้อมูลรั่ว 3 ชั้น"""
     done_flag = BINARY_CLS_DIR / "split_summary.json"
     if not rebuild and _summary_verified(done_flag):
         print(f"พบชุดข้อมูล 2 คลาสที่ตรวจสอบการรั่วแล้วที่ {BINARY_CLS_DIR} (ข้ามขั้นตอนเตรียมข้อมูล)")
@@ -393,9 +553,11 @@ def prepare_binary_dataset(rebuild: bool = False, seed: int = SEED) -> Path:
     if not records:
         raise FileNotFoundError(f"ไม่พบข้อมูลภาพดิบสำหรับชุดข้อมูล 2 คลาสใน {RAW_DIR}")
 
-    # ชั้นที่ 2: จัดกลุ่ม cluster_id (video_id + dHash<=6) แบ่ง 70/15/15 และยืนยันระดับภาพดิบ 0/0/0
+    # ชั้นที่ 2: จัดกลุ่ม cluster_id แล้ว Pin ทุกคลัสเตอร์ที่ตรงกับชุด YOLO ให้ลง split เดียวกัน (แบ่งเฉพาะกลุ่มนอก YOLO 70/15/15)
     records, cluster_stats = cluster_zero_leakage_records(records, threshold=DHASH_THRESHOLD)
-    split_map = group_split_70_15_15(records, seed=seed)
+    ref_yolo = Path(yolo_dir) if yolo_dir is not None else (BINARY_CLS_DIR.parent / "yolo_dataset")
+    yolo_v2sp, yolo_rows = _load_yolo_split_reference(ref_yolo, RAW_DIR)
+    split_map, align_info = _pin_and_split_binary_records(records, yolo_v2sp, yolo_rows, seed=seed, threshold=DHASH_THRESHOLD)
     raw_audit = _check_split_pairs(
         {sp: [(r["video_id"], r["md5"], r["dhash"]) for r in items] for sp, items in split_map.items()}, DHASH_THRESHOLD
     )
@@ -435,14 +597,57 @@ def prepare_binary_dataset(rebuild: bool = False, seed: int = SEED) -> Path:
                 if _write_jpg(dst, img):
                     file_to_vid[dst] = item["video_id"]
 
-    # ชั้นที่ 3: ลบภาพครอปที่ซ้ำข้าม split (MD5/dHash<=6) และยืนยัน 0/0/0 บนดิสก์
+    # ชั้นที่ 3: ลบภาพครอปที่ซ้ำข้าม split ภายในชุด 2 คลาส (MD5/dHash<=6) และยืนยัน 0/0/0 บนดิสก์
     post_audit, _ = audit_and_clean_cls_splits(BINARY_CLS_DIR, file_to_vid, threshold=DHASH_THRESHOLD, remove_collisions=True)
+
+    # ชั้นที่ 4 (Cross-Stage Audit): ลบภาพครอปที่บังเอิญชน MD5/dHash<=6 กับ split อื่นของ YOLO แล้วยืนยัน 0/0/0 ทั้งสองทิศทาง
+    cross_stage_audit = None
+    if yolo_rows:
+        def _scan_cls_disk():
+            return {
+                sp: [(p, file_to_vid.get(p, p.stem), fp[0], fp[1])
+                     for p in sorted((BINARY_CLS_DIR / sp).rglob("*.jpg")) if (fp := compute_md5_and_dhash(p)) is not None]
+                for sp in ("train", "val", "test")
+            }
+
+        cls_disk = _scan_cls_disk()
+        cross_del: set[Path] = set()
+        for sp in ("train", "val", "test"):
+            other_y = [r for osp, rows in yolo_rows.items() if osp != sp for r in rows]
+            if not cls_disk[sp] or not other_y:
+                continue
+            y_md5 = {r[1] for r in other_y}
+            y_h = np.array([r[2] for r in other_y], dtype=np.uint64)
+            cross_del.update(r[0] for r in cls_disk[sp] if r[2] in y_md5)
+            rem = [r for r in cls_disk[sp] if r[0] not in cross_del]
+            if rem:
+                rh = np.array([r[3] for r in rem], dtype=np.uint64)
+                cross_del.update(rem[ci][0] for ci, _ in find_cross_dhash_pairs(rh, y_h, threshold=DHASH_THRESHOLD))
+        cross_removed = 0
+        for p in sorted(cross_del):
+            if p.exists():
+                p.unlink()
+                cross_removed += 1
+        if cross_removed:
+            cls_disk = _scan_cls_disk()
+        cross_stage_audit = {
+            **align_info,
+            "cross_stage_crop_collisions_removed": cross_removed,
+            **_audit_cross_stage_leakage({sp: [(r[1], r[2], r[3]) for r in rows] for sp, rows in cls_disk.items()}, yolo_rows, DHASH_THRESHOLD),
+        }
+        if not cross_stage_audit["zero_cross_stage_leakage"]:
+            raise RuntimeError(f"พบข้อมูลรั่วไหลข้าม Stage (YOLO <-> Binary CLS): {json.dumps(cross_stage_audit, ensure_ascii=False)}")
+
     counts = {sp: {c: len(list((BINARY_CLS_DIR / sp / c).glob("*.jpg"))) for c in ("0_normal", "1_accident")} for sp in ("train", "val", "test")}
+    surviving_s2v = {p.stem: vid for p, vid in file_to_vid.items() if p.exists()}
+    vids_per_split = {sp: len({file_to_vid[p] for p in (BINARY_CLS_DIR / sp).rglob("*.jpg") if p in file_to_vid}) for sp in ("train", "val", "test")}
     summary = {
         **counts, "seed": seed, "classes": ["0_normal", "1_accident"],
-        "videos_per_split": {s: len({r["video_id"] for r in items}) for s, items in split_map.items()},
+        "videos_per_split": vids_per_split,
         "clusters_per_split": {s: len({r["cluster_id"] for r in items}) for s, items in split_map.items()},
         "leakage_audit": {"raw_records_loaded": raw_loaded, "md5_duplicates_removed": md5_dups, "raw_split_pairs": raw_audit["pairs"], **cluster_stats, **post_audit},
+        **({"cross_stage_audit": cross_stage_audit} if cross_stage_audit is not None else {}),
+        "sample_to_vid": surviving_s2v,
     }
     done_flag.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"เตรียมชุดข้อมูล 2 คลาสเสร็จสิ้น (0/0/0 Leakage Verified): {json.dumps(counts, ensure_ascii=False)} | removed={post_audit['crop_collisions_removed']}")
@@ -505,19 +710,42 @@ def tune_best_threshold(y_true: np.ndarray, y_prob: np.ndarray) -> tuple[float, 
     return round(best_thr, 4), round(best_f1, 4)
 
 
-def compute_bootstrap_ci(
-    y_true: np.ndarray, y_prob: np.ndarray, threshold: float | None = None, n_resamples: int = BOOTSTRAP_SAMPLES, seed: int = SEED
-) -> dict:
-    """คำนวณ Bootstrap 95% CI (B=1000, seed=42) สำหรับ Accuracy, F1, ROC-AUC และ FAR"""
-    n = len(y_true)
+def _compute_ece(confs: np.ndarray, accs: np.ndarray, n_bins: int = 15) -> float:
+    """คำนวณ Expected Calibration Error (ECE) แบบแบ่งช่วงเท่ากัน n_bins ช่วง"""
+    n = len(confs)
     if n == 0:
-        return {"n_resamples": int(n_resamples), "seed": int(seed), "accuracy": [0.0, 0.0], "f1": [0.0, 0.0], "roc_auc": [0.0, 0.0], "false_alarm_rate": [0.0, 0.0]}
-    rng, is_bin = np.random.default_rng(seed), (y_prob.shape[1] == 2)
-    y_pred = predict_from_probs(y_prob, threshold=threshold)
+        return 0.0
+    edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    for i in range(n_bins):
+        lo, hi = edges[i], edges[i + 1]
+        m = (confs >= lo) & (confs <= hi) if i == 0 else (confs > lo) & (confs <= hi)
+        if np.any(m):
+            ece += (float(np.sum(m)) / n) * abs(float(np.mean(accs[m])) - float(np.mean(confs[m])))
+    return float(ece)
+
+
+def _holm_bonferroni(raw_pvals: dict[str, float]) -> dict[str, float]:
+    """ปรับค่า p-value แบบ Holm-Bonferroni step-down สำหรับการทดสอบหลายคู่พร้อมกัน"""
+    m = len(raw_pvals)
+    if m == 0:
+        return {}
+    ordered = sorted(raw_pvals.items(), key=lambda kv: (kv[1], kv[0]))
+    adjusted, running_max = {}, 0.0
+    for rank, (key, pv) in enumerate(ordered):
+        running_max = max(running_max, min(1.0, (m - rank) * pv))
+        adjusted[key] = round(float(running_max), 6)
+    return adjusted
+
+
+def _summarize_bootstrap(
+    y_true: np.ndarray, y_pred: np.ndarray, y_prob: np.ndarray, index_iter, n_resamples: int, seed: int, extra: dict | None = None
+) -> dict:
+    """คำนวณช่วงเชื่อมั่น 95% CI ของ Accuracy, F1, ROC-AUC, FAR และ MCC จากลำดับดัชนี Bootstrap"""
+    is_bin = y_prob.shape[1] == 2
     yt_bin, yp_bin, yp_acc = (y_true > 0).astype(int), (y_pred > 0).astype(int), 1.0 - y_prob[:, 0]
-    accs, f1s, aucs, fars = [], [], [], []
-    for _ in range(n_resamples):
-        idx = rng.integers(0, n, size=n)
+    accs, f1s, aucs, fars, mccs = [], [], [], [], []
+    for idx in index_iter:
         yt, yp, ytb, ypb, ypa = y_true[idx], y_pred[idx], yt_bin[idx], yp_bin[idx], yp_acc[idx]
         accs.append(float(np.mean(yt == yp)))
         f1s.append(float(f1_score(yt, yp, pos_label=1, zero_division=0) if is_bin else f1_score(yt, yp, average="macro", zero_division=0)))
@@ -526,8 +754,43 @@ def compute_bootstrap_ci(
         nm = yt == 0
         if np.any(nm):
             fars.append(float(np.mean(ypb[nm] == 1)))
+        if len(np.unique(yt)) > 1:
+            mccs.append(float(matthews_corrcoef(yt, yp)) if len(np.unique(yp)) > 1 else 0.0)
     ci = lambda vs: [round(float(x), 4) for x in np.percentile(vs, [2.5, 97.5])] if vs else [0.0, 0.0]
-    return {"n_resamples": int(n_resamples), "seed": int(seed), "accuracy": ci(accs), "f1": ci(f1s), "roc_auc": ci(aucs), "false_alarm_rate": ci(fars)}
+    return {
+        "n_resamples": int(n_resamples), **(extra or {}), "seed": int(seed),
+        "accuracy": ci(accs), "f1": ci(f1s), "roc_auc": ci(aucs), "false_alarm_rate": ci(fars), "mcc": ci(mccs),
+    }
+
+
+def compute_bootstrap_ci(
+    y_true: np.ndarray, y_prob: np.ndarray, threshold: float | None = None, n_resamples: int = BOOTSTRAP_SAMPLES, seed: int = SEED
+) -> dict:
+    """คำนวณ Frame-Level IID Bootstrap 95% CI (B=1000, seed=42)"""
+    n = len(y_true)
+    if n == 0:
+        return {"n_resamples": int(n_resamples), "seed": int(seed), "accuracy": [0.0, 0.0], "f1": [0.0, 0.0], "roc_auc": [0.0, 0.0], "false_alarm_rate": [0.0, 0.0], "mcc": [0.0, 0.0]}
+    rng = np.random.default_rng(seed)
+    y_pred = predict_from_probs(y_prob, threshold=threshold)
+    return _summarize_bootstrap(y_true, y_pred, y_prob, (rng.integers(0, n, size=n) for _ in range(n_resamples)), n_resamples, seed)
+
+
+def compute_block_bootstrap_ci(
+    y_true: np.ndarray, y_prob: np.ndarray, group_ids: list[str] | np.ndarray,
+    threshold: float | None = None, n_resamples: int = BOOTSTRAP_SAMPLES, seed: int = SEED,
+) -> dict:
+    """คำนวณ Cluster/Video-Level Block Bootstrap 95% CI (สุ่มระดับ video_id ทั้งบล็อก B=1000, seed=42)"""
+    n = len(y_true)
+    if n == 0 or len(group_ids) != n:
+        return {"n_resamples": int(n_resamples), "n_blocks": 0, "seed": int(seed), "accuracy": [0.0, 0.0], "f1": [0.0, 0.0], "roc_auc": [0.0, 0.0], "false_alarm_rate": [0.0, 0.0], "mcc": [0.0, 0.0]}
+    by_grp: dict[str, list[int]] = defaultdict(list)
+    for i, g in enumerate(group_ids):
+        by_grp[str(g)].append(i)
+    blocks = [np.asarray(idxs, dtype=np.int64) for _, idxs in sorted(by_grp.items())]
+    nb, rng = len(blocks), np.random.default_rng(seed)
+    y_pred = predict_from_probs(y_prob, threshold=threshold)
+    gen = (np.concatenate([blocks[k] for k in rng.integers(0, nb, size=nb)]) for _ in range(n_resamples))
+    return _summarize_bootstrap(y_true, y_pred, y_prob, gen, n_resamples, seed, extra={"n_blocks": int(nb)})
 
 
 def exact_mcnemar_test(y_true: np.ndarray, pred_a: np.ndarray, pred_b: np.ndarray) -> dict:
@@ -569,14 +832,40 @@ def compute_pairwise_mcnemar(saved_preds: dict, model_names: tuple[str, ...] = A
             if np.max(y_true) > 1:
                 res["binary_gate_p_value"] = exact_mcnemar_test((y_true > 0).astype(int), (preds[ma] > 0).astype(int), (preds[mb] > 0).astype(int))["p_value"]
             out[f"{ma}_vs_{mb}"] = res
+    # ปรับค่า p-value แบบ Holm-Bonferroni ครอบคลุมทุกคู่เปรียบเทียบ (m=3)
+    holm_main = _holm_bonferroni({k: v["p_value"] for k, v in out.items()})
+    holm_bin = _holm_bonferroni({k: v["binary_gate_p_value"] for k, v in out.items() if "binary_gate_p_value" in v})
+    for k, res in out.items():
+        p_h = holm_main[k]
+        res.update({"p_holm": p_h, "significant_holm_0_05": bool(p_h < 0.05), "significant_holm_0_01": bool(p_h < 0.01)})
+        if k in holm_bin:
+            res["binary_gate_p_holm"] = holm_bin[k]
+    return out
+
+
+def _group_metrics(vt: np.ndarray, vp: np.ndarray, nc: int, class_names: list[str]) -> dict:
+    """สรุป Accuracy, Macro-F1, Confusion Matrix (และแบบรวม 3 คลาสสำหรับ 4 คลาส) สำหรับกลุ่มระดับคลิป/เซกเมนต์"""
+    out = {
+        "accuracy": round(float(accuracy_score(vt, vp)), 4),
+        "macro_f1": round(float(f1_score(vt, vp, average="macro", zero_division=0)), 4),
+        "confusion_matrix": confusion_matrix(vt, vp, labels=list(range(nc))).tolist(),
+    }
+    if nc == 4 and "2_t_bone" in class_names and "3_sideswipe" in class_names:
+        vt3, vp3 = np.where(vt == 3, 2, vt), np.where(vp == 3, 2, vp)
+        out.update({
+            "grouped_3cls_acc": round(float(accuracy_score(vt3, vp3)), 4),
+            "grouped_3cls_macro_f1": round(float(f1_score(vt3, vp3, average="macro", zero_division=0)), 4),
+            "grouped_3cls_cm": confusion_matrix(vt3, vp3, labels=[0, 1, 2]).tolist(),
+        })
     return out
 
 
 @torch.no_grad()
 def evaluate_loader(
-    model: nn.Module, loader: DataLoader, device: str, class_names: list[str], threshold: float | None = None
+    model: nn.Module, loader: DataLoader, device: str, class_names: list[str],
+    threshold: float | None = None, sample_to_vid: dict[str, str] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
-    """ประเมินโมเดลบน DataLoader คืนค่า (y_true, y_prob_matrix, metrics)"""
+    """ประเมินโมเดลบน DataLoader คืนค่า (y_true, y_prob_matrix, metrics ครบมาตรฐาน IEEE)"""
     model.eval()
     all_labels, all_probs, infer_sec = [], [], 0.0
     for images, labels in loader:
@@ -594,12 +883,33 @@ def evaluate_loader(
         raise ValueError("ชุดข้อมูลประเมินว่างเปล่า ไม่มีภาพให้ทดสอบ")
 
     y_true, y_prob = np.concatenate(all_labels), np.concatenate(all_probs, axis=0)
-    y_pred, nc = predict_from_probs(y_prob, threshold=threshold), len(class_names)
+    nc = len(class_names)
+    eff_thr = threshold if nc == 2 else None  # ใช้ threshold เฉพาะ 2 คลาส ส่วน >2 คลาสใช้ pure argmax เสมอ
+    y_pred = predict_from_probs(y_prob, threshold=eff_thr)
     cm = confusion_matrix(y_true, y_pred, labels=list(range(nc)))
     yt_bin, yp_acc, yp_bin = (y_true > 0).astype(int), 1.0 - y_prob[:, 0], (y_pred > 0).astype(int)
     nm = y_true == 0
     far = float(np.mean(yp_bin[nm] == 1)) if np.any(nm) else 0.0
     infer_ms = (infer_sec * 1000.0) / max(1, len(y_true))
+
+    # เมตริกเชิงลึกมาตรฐาน IEEE: MCC, Specificity, Balanced Accuracy, ECE-15, Brier Score
+    mcc = float(matthews_corrcoef(y_true, y_pred)) if len(np.unique(y_true)) > 1 and len(np.unique(y_pred)) > 1 else 0.0
+    bal_acc = float(balanced_accuracy_score(y_true, y_pred)) if len(np.unique(y_true)) > 1 else float(accuracy_score(y_true, y_pred))
+    if nc == 2:
+        tn, fp = int(cm[0, 0]), int(cm[0, 1])
+        specificity = float(tn / (tn + fp)) if (tn + fp) > 0 else 0.0
+        ece_15 = _compute_ece(yp_acc, yt_bin.astype(np.float64), n_bins=15)
+        brier_score = float(np.mean((yp_acc - yt_bin.astype(np.float64)) ** 2))
+    else:
+        total = int(cm.sum())
+        specs = []
+        for c in range(nc):
+            tp_c, fp_c, fn_c = int(cm[c, c]), int(cm[:, c].sum() - cm[c, c]), int(cm[c, :].sum() - cm[c, c])
+            tn_c = total - tp_c - fp_c - fn_c
+            specs.append(float(tn_c / (tn_c + fp_c)) if (tn_c + fp_c) > 0 else 0.0)
+        specificity = float(np.mean(specs))
+        ece_15 = _compute_ece(y_prob[np.arange(len(y_true)), y_pred], (y_pred == y_true).astype(np.float64), n_bins=15)
+        brier_score = float(np.mean(np.sum((y_prob - np.eye(nc, dtype=np.float64)[y_true]) ** 2, axis=1)))
 
     avg_kw = {"pos_label": 1} if nc == 2 else {"average": "macro"}
     p_cls = precision_score(y_true, y_pred, labels=list(range(nc)), average=None, zero_division=0)
@@ -610,38 +920,64 @@ def evaluate_loader(
         for i, c in enumerate(class_names)
     }
 
-    # ผลระดับวิดีโอ (เฉลี่ยความน่าจะเป็นหลายเฟรมของแต่ละคลิป)
-    video_level, ds = {}, getattr(loader, "dataset", None)
-    if ds is not None and hasattr(ds, "samples") and len(ds.samples) == len(y_true):
-        by_vid: dict[tuple[str, int], list[np.ndarray]] = defaultdict(list)
-        for (spath, yt), pr in zip(ds.samples, y_prob):
-            stem = Path(spath).stem
-            by_vid[(stem.rsplit("_", 1)[0] if "_" in stem else stem, int(yt))].append(pr)
-        vt = np.array([k[1] for k in by_vid])
-        vp = predict_from_probs(np.array([np.mean(v, axis=0) for v in by_vid.values()]), threshold=threshold)
-        video_level = {
-            "n_clips": int(len(vt)), "accuracy": round(float(accuracy_score(vt, vp)), 4),
-            "macro_f1": round(float(f1_score(vt, vp, average="macro", zero_division=0)), 4),
-            "confusion_matrix": confusion_matrix(vt, vp, labels=list(range(nc))).tolist(),
+    # เมตริกเฉพาะ 3 ประเภทการชน (Conditional Subtype: y_true > 0) ตรงกับบทบาท Stage 2B ใน detect.py
+    conditional_subtype = None
+    if nc > 2 and np.any(y_true > 0):
+        m_pos = y_true > 0
+        yt_sub, yp_sub = y_true[m_pos], 1 + np.argmax(y_prob[m_pos, 1:], axis=1)
+        sub_labels = list(range(1, nc))
+        ps = precision_score(yt_sub, yp_sub, labels=sub_labels, average=None, zero_division=0)
+        rs = recall_score(yt_sub, yp_sub, labels=sub_labels, average=None, zero_division=0)
+        fs = f1_score(yt_sub, yp_sub, labels=sub_labels, average=None, zero_division=0)
+        conditional_subtype = {
+            "n_samples": int(np.sum(m_pos)),
+            "accuracy": round(float(accuracy_score(yt_sub, yp_sub)), 4),
+            "macro_f1": round(float(f1_score(yt_sub, yp_sub, labels=sub_labels, average="macro", zero_division=0)), 4),
+            "per_class": {
+                class_names[lbl]: {"precision": round(float(ps[k]), 4), "recall": round(float(rs[k]), 4), "f1": round(float(fs[k]), 4), "support": int(np.sum(yt_sub == lbl))}
+                for k, lbl in enumerate(sub_labels)
+            },
+            "confusion_matrix": confusion_matrix(yt_sub, yp_sub, labels=sub_labels).tolist(),
         }
         if nc == 4 and "2_t_bone" in class_names and "3_sideswipe" in class_names:
-            vt3, vp3 = np.where(vt == 3, 2, vt), np.where(vp == 3, 2, vp)
-            video_level.update({
-                "grouped_3cls_acc": round(float(accuracy_score(vt3, vp3)), 4),
-                "grouped_3cls_macro_f1": round(float(f1_score(vt3, vp3, average="macro", zero_division=0)), 4),
-                "grouped_3cls_cm": confusion_matrix(vt3, vp3, labels=[0, 1, 2]).tolist(),
+            yt_rl, yp_rl = np.where(yt_sub == 3, 2, yt_sub), np.where(yp_sub == 3, 2, yp_sub)
+            conditional_subtype.update({
+                "rear_vs_lateral_acc": round(float(accuracy_score(yt_rl, yp_rl)), 4),
+                "rear_vs_lateral_macro_f1": round(float(f1_score(yt_rl, yp_rl, labels=[1, 2], average="macro", zero_division=0)), 4),
             })
 
+    # ผลระดับวิดีโอจริง (จัดกลุ่มตาม true video_id) พร้อมรายงานระดับเซกเมนต์ (vid, cls) ควบคู่อย่างโปร่งใส
+    video_level, ds = {}, getattr(loader, "dataset", None)
+    if ds is not None and hasattr(ds, "samples") and len(ds.samples) == len(y_true):
+        s2v = sample_to_vid if sample_to_vid is not None else (_load_sample_to_vid(Path(ds.root).parent) if hasattr(ds, "root") else {})
+        by_clip: dict[str, list[tuple[int, np.ndarray]]] = defaultdict(list)
+        by_seg: dict[tuple[str, int], list[np.ndarray]] = defaultdict(list)
+        for (spath, yt), pr in zip(ds.samples, y_prob):
+            vid = _resolve_video_id(spath, s2v)
+            by_clip[vid].append((int(yt), pr))
+            by_seg[(vid, int(yt))].append(pr)
+
+        vt_clip = np.array([Counter(y for y, _ in rows if y > 0).most_common(1)[0][0] if any(y > 0 for y, _ in rows) else 0 for rows in by_clip.values()])
+        vp_clip = predict_from_probs(np.array([np.mean([pr for _, pr in rows], axis=0) for rows in by_clip.values()]), threshold=eff_thr)
+        vt_seg = np.array([k[1] for k in by_seg])
+        vp_seg = predict_from_probs(np.array([np.mean(v, axis=0) for v in by_seg.values()]), threshold=eff_thr)
+        video_level = {
+            "n_clips": int(len(vt_clip)), **_group_metrics(vt_clip, vp_clip, nc, class_names),
+            "segment_level": {"n_segments": int(len(vt_seg)), **_group_metrics(vt_seg, vp_seg, nc, class_names)},
+        }
+
     has_both = len(np.unique(yt_bin)) > 1
-    return y_true, y_prob, {
+    out_metrics = {
         "n_samples": int(len(y_true)), "classes": list(class_names),
-        "threshold_used": round(float(threshold), 4) if threshold is not None else None,
+        "threshold_used": round(float(eff_thr), 4) if eff_thr is not None else None,
         "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
         "precision": round(float(precision_score(y_true, y_pred, zero_division=0, **avg_kw)), 4),
         "recall": round(float(recall_score(y_true, y_pred, zero_division=0, **avg_kw)), 4),
         "f1": round(float(f1_score(y_true, y_pred, zero_division=0, **avg_kw)), 4),
         "macro_f1": round(float(f1_score(y_true, y_pred, average="macro", zero_division=0)), 4),
         "weighted_f1": round(float(f1_score(y_true, y_pred, average="weighted", zero_division=0)), 4),
+        "mcc": round(mcc, 4), "specificity": round(specificity, 4), "balanced_accuracy": round(bal_acc, 4),
+        "ece_15": round(ece_15, 4), "brier_score": round(brier_score, 4),
         "binary_acc": round(float(accuracy_score(yt_bin, yp_bin)), 4),
         "binary_f1": round(float(f1_score(yt_bin, yp_bin, zero_division=0)), 4),
         "roc_auc": round(float(roc_auc_score(yt_bin, yp_acc)) if has_both else 0.0, 4),
@@ -650,18 +986,23 @@ def evaluate_loader(
         "fps": round(1000.0 / max(infer_ms, 1e-6), 1), "per_class": per_class,
         "confusion_matrix": cm.tolist(), "video_level": video_level,
     }
+    if conditional_subtype is not None:
+        out_metrics["conditional_subtype"] = conditional_subtype
+    return y_true, y_prob, out_metrics
 
 
 def eval_one_model(
     model_name: str, data_dir: Path | None = None, batch_size: int = 32, device: str | None = None, models_dir: Path | None = None, seed: int = SEED
 ) -> tuple[dict, np.ndarray, np.ndarray]:
-    """โหลดไฟล์ .pt ที่เทรนไว้แล้ว (พร้อม best_threshold ถ้ามี) มาวัดผลบนชุด Held-Out Test"""
+    """โหลดไฟล์ .pt มาวัดผลบนชุด Test (2 คลาสใช้ best_threshold, 4 คลาสใช้ pure argmax)"""
     dev = select_device(device)
-    ckpt_path = (MODELS_DIR if models_dir is None else Path(models_dir)) / f"{model_name}_best.pt"
+    data_root = CLS_DIR if data_dir is None else Path(data_dir)
+    m_dir = Path(models_dir) if models_dir is not None else (MULTICLASS_MODELS_DIR if data_root == CLS_DIR else MODELS_DIR)
+    ckpt_path = m_dir / f"{model_name}_best.pt"
     if not ckpt_path.is_file():
         raise FileNotFoundError(f"ไม่พบไฟล์ checkpoint โมเดล: {ckpt_path}")
 
-    test_ds = datasets.ImageFolder((CLS_DIR if data_dir is None else Path(data_dir)) / "test", transform=get_transforms(model_name, False))
+    test_ds = datasets.ImageFolder(data_root / "test", transform=get_transforms(model_name, False))
     test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=0)
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     if list(ckpt["classes"]) != list(test_ds.classes):
@@ -669,16 +1010,23 @@ def eval_one_model(
             f"คลาสของ checkpoint ({list(ckpt['classes'])}) ไม่ตรงกับชุดข้อมูล ({test_ds.classes}) "
             f"— กรุณาระบุ --models-dir ให้ตรงชุดข้อมูล (models / models/multiclass / models/binary_backup)"
         )
-    best_thr = float(ckpt["best_threshold"]) if ckpt.get("best_threshold") is not None else None
+    is_binary = len(test_ds.classes) == 2
+    # ใช้ best_threshold เฉพาะโมเดล 2 คลาส ส่วนโมเดล >2 คลาสใช้ pure argmax (threshold=None) เสมอ
+    best_thr = (float(ckpt["best_threshold"]) if ckpt.get("best_threshold") is not None else None) if is_binary else None
+    s2v = _load_sample_to_vid(data_root)
+    test_vids = [_resolve_video_id(spath, s2v) for spath, _ in test_ds.samples]
+
     model = build_model(model_name, num_classes=len(test_ds.classes), pretrained=False)
     model.load_state_dict(ckpt["state_dict"])
     model.to(dev)
-    y_true, y_prob, metrics = evaluate_loader(model, test_loader, dev, test_ds.classes, threshold=best_thr)
+    y_true, y_prob, metrics = evaluate_loader(model, test_loader, dev, test_ds.classes, threshold=best_thr, sample_to_vid=s2v)
     metrics.update({
-        "best_val_threshold": best_thr, "checkpoint": str(ckpt_path),
+        "device": dev, "best_val_threshold": best_thr, "checkpoint": str(ckpt_path),
         "bootstrap_ci_95": compute_bootstrap_ci(y_true, y_prob, threshold=best_thr, n_resamples=BOOTSTRAP_SAMPLES, seed=seed),
+        "bootstrap_ci_95_block": compute_block_bootstrap_ci(y_true, y_prob, test_vids, threshold=best_thr, n_resamples=BOOTSTRAP_SAMPLES, seed=seed),
     })
-    print(f">>> [Eval] {MODEL_DISPLAY[model_name]} (thr={best_thr}): Acc={metrics['accuracy']:.4f} | F1={metrics['f1']:.4f} | AUC={metrics['roc_auc']:.4f} | FAR={metrics['false_alarm_rate']:.4f} | {metrics['fps']:.1f} FPS", flush=True)
+    thr_str = f"{best_thr:.2f}" if best_thr is not None else "argmax"
+    print(f">>> [Eval] {MODEL_DISPLAY[model_name]} (thr={thr_str}): Acc={metrics['accuracy']:.4f} | F1={metrics['f1']:.4f} | MCC={metrics['mcc']:.4f} | AUC={metrics['roc_auc']:.4f} | FAR={metrics['false_alarm_rate']:.4f} | {metrics['fps']:.1f} FPS", flush=True)
     del model
     _clear_device_cache(dev)
     return metrics, y_true, y_prob
@@ -687,13 +1035,17 @@ def eval_one_model(
 def train_one_model(
     model_name: str, data_dir: Path | None = None, epochs: int = 10, batch_size: int = 32, lr: float = 3e-4, device: str | None = None, models_dir: Path | None = None, seed: int = SEED
 ) -> tuple[dict, np.ndarray, np.ndarray]:
-    """เทรน 1 สถาปัตยกรรม จูน best_threshold บนชุด Val เท่านั้น แล้วทดสอบบน Held-Out Test พร้อม Bootstrap 95% CI"""
+    """เทรน 1 สถาปัตยกรรม (จูน best_threshold เฉพาะ 2 คลาส / 4 คลาสใช้ pure argmax) พร้อม IID + Block Bootstrap 95% CI"""
     if epochs < 1 or batch_size < 1:
         raise ValueError("จำนวน epochs และ batch_size ต้องมากกว่าหรือเท่ากับ 1")
+    if not math.isfinite(lr) or lr <= 0:
+        raise ValueError("ค่า learning rate (lr) ต้องเป็นจำนวนจริงที่มากกว่า 0")
     seed_everything(seed)
     dev = select_device(device)
-    data_root, m_dir = (CLS_DIR if data_dir is None else Path(data_dir)), (MODELS_DIR if models_dir is None else Path(models_dir))
+    data_root = CLS_DIR if data_dir is None else Path(data_dir)
+    m_dir = Path(models_dir) if models_dir is not None else (MULTICLASS_MODELS_DIR if data_root == CLS_DIR else MODELS_DIR)
     m_dir.mkdir(parents=True, exist_ok=True)
+    s2v = _load_sample_to_vid(data_root)
 
     train_ds = datasets.ImageFolder(data_root / "train", transform=get_transforms(model_name, True))
     val_ds = datasets.ImageFolder(data_root / "val", transform=get_transforms(model_name, False))
@@ -730,7 +1082,7 @@ def train_one_model(
             total_loss += float(loss.item()) * len(labels)
         scheduler.step()
         train_loss = total_loss / max(1, len(train_ds))
-        _, _, vm = evaluate_loader(model, val_loader, dev, val_ds.classes)
+        _, _, vm = evaluate_loader(model, val_loader, dev, val_ds.classes, sample_to_vid=s2v)
         history.append({"epoch": ep, "train_loss": round(train_loss, 4), "val_acc": vm["accuracy"], "val_f1": vm["f1"]})
         print(f"[{MODEL_DISPLAY[model_name]} Ep {ep}/{epochs} | {time.perf_counter() - t0:.0f}s] loss={train_loss:.4f} | val_acc={vm['accuracy']:.4f} | val_f1={vm['f1']:.4f}", flush=True)
         if vm["f1"] > best_val_f1:
@@ -740,21 +1092,35 @@ def train_one_model(
     model.load_state_dict(best_state)
     model.to(dev)
 
-    # จูน best_threshold บนชุด Validation เท่านั้น แล้วบันทึก .pt (native float รองรับ weights_only=True)
-    val_yt, val_yp, _ = evaluate_loader(model, val_loader, dev, val_ds.classes)
-    best_thr, val_bin_f1 = tune_best_threshold(val_yt, val_yp)
+    # จูน best_threshold เฉพาะงาน 2 คลาส (Stage 2A) ส่วนงาน >2 คลาสใช้ pure argmax เพื่อไม่ให้ FAR พุ่งและตรงกับ detect.py
+    if len(train_ds.classes) == 2:
+        val_yt, val_yp, _ = evaluate_loader(model, val_loader, dev, val_ds.classes, sample_to_vid=s2v)
+        best_thr, val_bin_f1 = tune_best_threshold(val_yt, val_yp)
+    else:
+        best_thr, val_bin_f1 = None, None
     torch.save(
-        {"model_name": str(model_name), "classes": list(train_ds.classes), "best_threshold": float(best_thr), "val_f1": float(best_val_f1), "val_bin_f1": float(val_bin_f1), "state_dict": best_state},
+        {
+            "model_name": str(model_name), "classes": list(train_ds.classes),
+            "best_threshold": float(best_thr) if best_thr is not None else None,
+            "val_f1": float(best_val_f1),
+            "val_bin_f1": float(val_bin_f1) if val_bin_f1 is not None else None,
+            "state_dict": best_state,
+        },
         ckpt_path,
     )
 
-    y_true, y_prob, test_metrics = evaluate_loader(model, test_loader, dev, test_ds.classes, threshold=best_thr)
+    test_vids = [_resolve_video_id(spath, s2v) for spath, _ in test_ds.samples]
+    y_true, y_prob, test_metrics = evaluate_loader(model, test_loader, dev, test_ds.classes, threshold=best_thr, sample_to_vid=s2v)
     test_metrics.update({
-        "best_val_threshold": float(best_thr), "val_best_f1": round(float(best_val_f1), 4), "val_best_bin_f1": float(val_bin_f1),
+        "device": dev, "best_val_threshold": float(best_thr) if best_thr is not None else None,
+        "val_best_f1": round(float(best_val_f1), 4),
+        "val_best_bin_f1": float(val_bin_f1) if val_bin_f1 is not None else None,
         "bootstrap_ci_95": compute_bootstrap_ci(y_true, y_prob, threshold=best_thr, n_resamples=BOOTSTRAP_SAMPLES, seed=seed),
+        "bootstrap_ci_95_block": compute_block_bootstrap_ci(y_true, y_prob, test_vids, threshold=best_thr, n_resamples=BOOTSTRAP_SAMPLES, seed=seed),
         "checkpoint": str(ckpt_path), "train_seconds": round(time.perf_counter() - t_start, 1), "history": history,
     })
-    print(f">>> ผลชุด Test ({MODEL_DISPLAY[model_name]} | thr={best_thr:.2f}): Acc={test_metrics['accuracy']:.4f} | F1={test_metrics['f1']:.4f} | AUC={test_metrics['roc_auc']:.4f} | FAR={test_metrics['false_alarm_rate']:.4f} | {test_metrics['fps']:.1f} FPS", flush=True)
+    thr_str = f"{best_thr:.2f}" if best_thr is not None else "argmax"
+    print(f">>> ผลชุด Test ({MODEL_DISPLAY[model_name]} | thr={thr_str}): Acc={test_metrics['accuracy']:.4f} | F1={test_metrics['f1']:.4f} | MCC={test_metrics['mcc']:.4f} | AUC={test_metrics['roc_auc']:.4f} | FAR={test_metrics['false_alarm_rate']:.4f} | {test_metrics['fps']:.1f} FPS", flush=True)
     for cname, st in test_metrics["per_class"].items():
         print(f"    - {cname:14s}: P={st['precision']:.3f} R={st['recall']:.3f} F1={st['f1']:.3f} (n={st['support']})", flush=True)
     del model
@@ -783,21 +1149,33 @@ if __name__ == "__main__":
         RESULTS_DIR.mkdir(parents=True, exist_ok=True)
         suffix = "_multiclass" if args.dataset == "multiclass" else ""
         metrics_file, preds_file = RESULTS_DIR / f"classifier{suffix}_metrics.json", RESULTS_DIR / f"classifier{suffix}_predictions.npz"
-        fresh = (not args.eval_only) and (set(args.models) == set(ALL_MODELS))
+        # ล้างเมตริกเก่าทันทีเมื่อ --rebuild หรือเทรนครบทั้ง 3 โมเดล เพื่อป้องกันข้อมูลค้างจากชุดเดิม
+        fresh = args.rebuild or ((not args.eval_only) and (set(args.models) == set(ALL_MODELS)))
         all_metrics = {} if fresh else (json.loads(metrics_file.read_text(encoding="utf-8")) if metrics_file.exists() else {})
-        saved_preds = {} if fresh else (dict(np.load(preds_file)) if preds_file.exists() else {})
+        if fresh or not preds_file.exists():
+            saved_preds = {}
+        else:
+            with np.load(preds_file) as z:
+                saved_preds = {k: z[k] for k in z.files}
 
+        processed_models: set[str] = set()
         for m_name in args.models:
             if args.eval_only:
                 m_res, y_true, y_prob = eval_one_model(m_name, data_dir, args.batch_size, args.device, resolved_dir, args.seed)
-                for k in ("train_seconds", "history"):
-                    if k in all_metrics.get(m_name, {}):
+                keep_keys = ("train_seconds", "history", "val_best_f1") + (("val_best_bin_f1",) if len(m_res["classes"]) == 2 else ())
+                for k in keep_keys:
+                    if k in all_metrics.get(m_name, {}) and k not in m_res:
                         m_res[k] = all_metrics[m_name][k]
             else:
                 m_res, y_true, y_prob = train_one_model(m_name, data_dir, args.epochs, args.batch_size, args.lr, args.device, resolved_dir, args.seed)
-            if "y_true" in saved_preds and len(saved_preds["y_true"]) != len(y_true):
+            if "y_true" in saved_preds and (len(saved_preds["y_true"]) != len(y_true) or not np.array_equal(saved_preds["y_true"], y_true)):
                 saved_preds = {}
+                for stale_m in ALL_MODELS:
+                    if stale_m not in processed_models:
+                        all_metrics.pop(stale_m, None)
+                all_metrics.pop("mcnemar_tests", None)
             all_metrics[m_name] = m_res
+            processed_models.add(m_name)
             saved_preds["y_true"] = y_true
             saved_preds[f"prob_{m_name}"] = y_prob.astype(np.float32)
             saved_preds[f"pred_{m_name}"] = predict_from_probs(y_prob, threshold=m_res.get("best_val_threshold")).astype(np.int64)
@@ -805,7 +1183,10 @@ if __name__ == "__main__":
         all_metrics["mcnemar_tests"] = compute_pairwise_mcnemar(saved_preds, ALL_MODELS)
         summary_file = data_dir / "split_summary.json"
         if summary_file.is_file():
-            all_metrics["leakage_audit"] = json.loads(summary_file.read_text(encoding="utf-8")).get("leakage_audit", {})
+            sdata = json.loads(summary_file.read_text(encoding="utf-8"))
+            all_metrics["leakage_audit"] = sdata.get("leakage_audit", {})
+            if "cross_stage_audit" in sdata:
+                all_metrics["cross_stage_audit"] = sdata["cross_stage_audit"]
         metrics_file.write_text(json.dumps(all_metrics, indent=2, ensure_ascii=False), encoding="utf-8")
         np.savez_compressed(preds_file, **saved_preds)
         print(f"บันทึกเมตริกและผลสถิติครบถ้วนที่ {metrics_file} และ {preds_file}")
