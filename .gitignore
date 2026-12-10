@@ -1,5 +1,7 @@
 .DS_Store
 .env
+.env.*
+!.env.example
 __pycache__/
 *.pyc
 .pytest_cache/
@@ -8,4 +10,7 @@ __pycache__/
 data/
 models
 models.nosync/
+*.pt
 results/
+runs/
+
