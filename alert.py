@@ -58,11 +58,13 @@ def _clean_header(text: str) -> str:
     return " ".join(_CTRL_RE.sub(" ", str(text)).split())
 
 
-def _safe_coord(val) -> float | None:
-    """แปลงค่าพิกัดเป็น float ที่สมบูรณ์ (กรอง NaN/Inf ออกเพื่อความปลอดภัยของ URL และ JSON)"""
+def _safe_coord(val, limit: float = 180.0) -> float | None:
+    """แปลงค่าพิกัดเป็น float ที่สมบูรณ์และอยู่ในช่วงที่ถูกต้อง (กรอง bool/NaN/Inf ออก)"""
+    if isinstance(val, bool) or val is None:
+        return None
     try:
         num = float(val)
-        return num if math.isfinite(num) else None
+        return num if (math.isfinite(num) and abs(num) <= limit) else None
     except (TypeError, ValueError):
         return None
 
@@ -80,7 +82,8 @@ def load_camera_info(camera_id: str, cameras_path: str | Path | None = CAMERAS_P
     if not isinstance(entry, dict):
         return {}
     info = {k: entry[k] for k in ("location", "road", "province") if entry.get(k)}
-    return info | {k: c for k in ("lat", "lon") if (c := _safe_coord(entry.get(k))) is not None}
+    lat_v, lon_v = _safe_coord(entry.get("lat"), 90.0), _safe_coord(entry.get("lon"), 180.0)
+    return info | ({"lat": lat_v, "lon": lon_v} if (lat_v is not None and lon_v is not None) else {})
 
 
 def format_bangkok_time(dt: datetime | None = None) -> tuple[str, str]:
@@ -94,7 +97,7 @@ def format_bangkok_time(dt: datetime | None = None) -> tuple[str, str]:
 
 def build_maps_url(lat: float | None, lon: float | None) -> str | None:
     """สร้างลิงก์ Google Maps แบบคลิกได้จากพิกัดละติจูดและลองจิจูด"""
-    a, b = _safe_coord(lat), _safe_coord(lon)
+    a, b = _safe_coord(lat, 90.0), _safe_coord(lon, 180.0)
     return f"https://maps.google.com/?q={a:.6f},{b:.6f}" if (a is not None and b is not None) else None
 
 
@@ -103,12 +106,18 @@ def resolve_location_fields(
     cameras_path: str | Path | None = CAMERAS_PATH,
 ) -> tuple[str | None, float | None, float | None, str | None]:
     """รวมสถานที่และพิกัด GPS โดยใช้ค่าที่ระบุตรงก่อน (หากระบุ location เองไม่ตรงกล้อง จะไม่ดึงพิกัดกล้องเดิมมาปน)"""
-    cam = load_camera_info(camera_id, cameras_path) if (location is None or lat is None or lon is None) else {}
+    cam = load_camera_info(camera_id, cameras_path) if (location is None or (lat is None and lon is None)) else {}
     cam_loc = cam.get("location")
     custom_loc = location is not None and _clean_header(location) != _clean_header(cam_loc or "")
     res_loc = location if location is not None else cam_loc
-    res_lat = _safe_coord(lat) if lat is not None else (None if custom_loc else cam.get("lat"))
-    res_lon = _safe_coord(lon) if lon is not None else (None if custom_loc else cam.get("lon"))
+    if lat is not None or lon is not None:
+        res_lat, res_lon = _safe_coord(lat, 90.0), _safe_coord(lon, 180.0)
+    elif custom_loc:
+        res_lat = res_lon = None
+    else:
+        res_lat, res_lon = _safe_coord(cam.get("lat"), 90.0), _safe_coord(cam.get("lon"), 180.0)
+    if res_lat is None or res_lon is None:
+        res_lat = res_lon = None
     return res_loc, res_lat, res_lon, build_maps_url(res_lat, res_lon)
 
 
@@ -121,7 +130,7 @@ def get_last_alert_time(camera_id: str, log_path: Path | None = None, include_dr
         last_t = max(last_t, LAST_ALERT_TIME.get(camera_id, 0.0), LAST_ALERT_TIME.get(clean_cam, 0.0))
     log_file = LOG_PATH if log_path is None else Path(log_path)
     try:
-        lines = log_file.read_text(encoding="utf-8").splitlines() if log_file.is_file() else []
+        lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines() if log_file.is_file() else []
     except OSError:
         return last_t
     for line in reversed(lines):
@@ -153,8 +162,14 @@ def build_alert_message(
 ) -> tuple[EmailMessage, str]:
     """สร้าง EmailMessage ภาษาไทย UTF-8 ระบุครบ WHAT/WHERE/WHEN พร้อมลิงก์ Google Maps และภาพหลักฐาน"""
     clean_to = _clean_header(to_email)
-    if clean_to.count("@") != 1 or " " in clean_to or not all(clean_to.split("@")):
+    if clean_to.count("@") != 1 or any(ch in clean_to for ch in " ,;<>") or not all(clean_to.split("@")):
         raise ValueError(f"รูปแบบอีเมลผู้รับไม่ถูกต้อง: {to_email!r}")
+    conf_val = float(confidence)
+    if not math.isfinite(conf_val):
+        raise ValueError(f"ค่าความมั่นใจไม่ถูกต้อง: {confidence!r}")
+    s1_val = float(stage1_conf) if stage1_conf is not None else None
+    if s1_val is not None and not math.isfinite(s1_val):
+        s1_val = None
     clean_type, clean_cam, clean_ts = _clean_header(accident_type), _clean_header(camera_id), _clean_header(timestamp)
     clean_iso = _clean_header(timestamp_iso) if timestamp_iso else None
     clean_tc = _clean_header(video_timecode) if video_timecode else None
@@ -164,18 +179,18 @@ def build_alert_message(
 
     # จัดหัวข้อและเนื้อหาอีเมลครบ 3 ส่วน (WHAT / WHERE / WHEN)
     msg = EmailMessage()
-    msg["From"], msg["To"] = _clean_header(sender or clean_to), clean_to
+    msg["From"], msg["To"] = _clean_header(sender) or clean_to, clean_to
     where_tag = f"{clean_loc} ({clean_cam})" if clean_loc else clean_cam
-    msg["Subject"] = f"[CCTV Alert] ตรวจพบอุบัติเหตุ: {clean_type} ({confidence:.1%}) | {where_tag}"
+    msg["Subject"] = f"[CCTV Alert] ตรวจพบอุบัติเหตุ: {clean_type} ({conf_val:.1%}) | {where_tag}"
 
     lines = [
         "แจ้งเตือนตรวจพบอุบัติเหตุทางถนนจากระบบกล้อง CCTV อัตโนมัติ", "",
         "[เกิดอะไรขึ้น / WHAT]",
         f"- ประเภทเหตุการณ์: {clean_type}",
-        f"- ความมั่นใจ Stage 2 (ยืนยันอุบัติเหตุ): {confidence:.2%}",
+        f"- ความมั่นใจ Stage 2 (ยืนยันอุบัติเหตุ): {conf_val:.2%}",
     ]
-    if stage1_conf is not None:
-        lines.append(f"- ความมั่นใจ Stage 1 (YOLO26m): {float(stage1_conf):.2%}")
+    if s1_val is not None:
+        lines.append(f"- ความมั่นใจ Stage 1 (YOLO26m): {s1_val:.2%}")
 
     lines.extend(["", "[สถานที่เกิดเหตุ / WHERE]", f"- สถานที่: {clean_loc or f'ไม่ระบุสถานที่ ({clean_cam})'}", f"- รหัสกล้อง: {clean_cam}"])
     if res_lat is not None and res_lon is not None and maps_url:
@@ -194,8 +209,9 @@ def build_alert_message(
     attached = ""
     if image_path and Path(image_path).is_file():
         img = Path(image_path)
-        msg.add_attachment(img.read_bytes(), maintype="image", subtype=IMAGE_MIME_SUBTYPES.get(img.suffix.lower(), "jpeg"), filename=img.name)
-        attached = img.name
+        safe_name = _clean_header(img.name) or "evidence.jpg"
+        msg.add_attachment(img.read_bytes(), maintype="image", subtype=IMAGE_MIME_SUBTYPES.get(img.suffix.lower(), "jpeg"), filename=safe_name)
+        attached = safe_name
     return msg, attached
 
 
@@ -262,19 +278,22 @@ def send_email_alert(
     else:
         LAST_ALERT_TIME[clean_cam] = now
     log_file.parent.mkdir(parents=True, exist_ok=True)
+    s1_val = float(stage1_conf) if stage1_conf is not None else None
+    s1_clean = round(s1_val, 4) if (s1_val is not None and math.isfinite(s1_val)) else None
     record = {
         "epoch_time": round(now, 3), "timestamp_th": ts_th, "timestamp_iso": ts_iso, "timestamp_utc": ts_utc,
         "camera_id": clean_cam, "location": _clean_header(res_loc) if res_loc else "",
         "lat": round(res_lat, 6) if res_lat is not None else None,
         "lon": round(res_lon, 6) if res_lon is not None else None,
         "maps_url": maps_url, "accident_type": _clean_header(accident_type), "confidence": round(float(confidence), 4),
-        "stage1_conf": round(float(stage1_conf), 4) if stage1_conf is not None else None,
+        "stage1_conf": s1_clean,
         "video_timecode": _clean_header(video_timecode) if video_timecode else None,
         "frame_index": int(frame_index) if frame_index is not None else None,
         "to_email": msg["To"], "attachment": attached, "dry_run": dry_run,
     }
-    with log_file.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
     try:
         os.chmod(log_file, 0o600)
     except OSError:

@@ -9,13 +9,13 @@ CCTV Frame / Video / RTSP
    │
    ▼
 Stage 1: YOLO26m (train_yolo.py)
-   │  1-class accident localization (640×640, LHT zero-flip, val-optimal conf=0.35)
+   │  1-class accident localization (640×640, 10 ep, LHT zero-flip, val-optimal conf=0.30)
    ├──► +20% padded ROI crop ──► Stage 2A: Binary Verifier (ShuffleNetV2 x2.0)
-   │                               0_normal vs 1_accident (high-precision false-alarm gate)
+   │                               0_normal vs 1_accident (5-Fold CV + Full-Dev Refit, OOF_thr=0.50)
    │                               │ (if confirmed >= threshold)
    └──► Full uncropped frame ──────┴──► Stage 2B: 4-Class Subtype Classifier (ShuffleNetV2 x2.0)
                                            0_normal / 1_rear_end / 2_t_bone / 3_sideswipe
-                                           (full-frame domain parity, pure argmax)
+                                           (5-Fold CV + Full-Dev Refit, full-frame parity, pure argmax)
                                            │ (single image or N consecutive video frames)
                                            ▼
                                         Alert Engine (detect.py + alert.py + cameras.json)
@@ -29,23 +29,21 @@ Stage 1: YOLO26m (train_yolo.py)
 
 ```text
 cctv-accident-pipeline/
-├── train_yolo.py         # Stage 1: Prepare zero-leakage YOLO dataset + train/eval YOLO26m
-├── train_classifier.py   # Stage 2A (binary) & 2B (multiclass): ShuffleNetV2 / EfficientNet-B7 / NASNet-A
-├── detect.py             # End-to-end inference (image / dir / video / RTSP) + Stage 2A/2B + snapshot + alert
-├── alert.py              # Thai UTF-8 SMTP TLS alert engine, cameras.json GPS resolver, UTC+7, cooldown, JSONL
-├── cameras.json          # CCTV camera registry (location, road, province, GPS lat/lon)
-├── requirements.txt      # Reproducible Python dependency bounds (incl. tzdata & pytest)
+├── train_yolo.py         # Stage 1 (317 lines): Prepare 0/0/0 YOLO dataset + train/eval YOLO26m
+├── train_classifier.py   # Stage 2A & 2B (1,982 lines): 5-Fold StratifiedGroupKFold CV + Full-Dev Refit
+├── detect.py             # End-to-end inference (494 lines): Stage 1 + 2A + 2B + snapshot + alert
+├── alert.py              # Alert engine (328 lines): Thai UTF-8 SMTP TLS, GPS resolver, UTC+7, 0600 JSONL
+├── cameras.json          # CCTV camera registry (5 cameras: location, road, province, GPS lat/lon)
+├── requirements.txt      # Reproducible Python dependency bounds (incl. tzdata)
 ├── .env.example          # Safe SMTP / recipient template (copy to .env; never commit .env)
-├── .gitignore            # Excludes .env, data/, models/, *.pt, results/, runs/
-└── tests/
-    └── test_system.py    # Fast CPU-only pytest suite covering data splits, inference, alerting & security
+└── .gitignore            # Excludes .env, data/, models/, *.pt, results/, runs/
 ```
 
 Runtime directories (`data/`, `models/`, `results/`) are intentionally gitignored and created automatically when running the scripts.
 
 ## Setup & Installation
 
-Tested on **Python 3.13.7** (macOS Apple Silicon MPS / CPU; cross-platform safe on Linux/Windows via `tzdata` and fixed `UTC+7` fallback).
+Tested on **Python 3.13.7** (macOS Apple Silicon M4 MPS / CPU; cross-platform safe on Linux/Windows via `tzdata` and fixed `UTC+7` fallback).
 
 ```bash
 python3 -m venv .venv
@@ -62,19 +60,21 @@ chmod 600 .env
 ### 1. Stage 1 — Train / Evaluate YOLO26m (`train_yolo.py`)
 ```bash
 # Train & evaluate on held-out Test split (saves models/yolo26m_best.pt & results/yolo_metrics.json)
-.venv/bin/python train_yolo.py --epochs 8 --imgsz 640 --batch 16
+.venv/bin/python train_yolo.py --epochs 10 --close-mosaic 2 --warmup-epochs 1.0 --imgsz 640 --batch 8
 
 # Evaluate existing checkpoint only
-.venv/bin/python train_yolo.py --eval-only --batch 16
+.venv/bin/python train_yolo.py --eval-only --batch 8
 ```
 
 ### 2. Stage 2A & 2B — Train / Evaluate Classifiers (`train_classifier.py`)
 ```bash
-# Stage 2A: 2-class Binary Verifier (writes models/*_best.pt & results/classifier_metrics.json)
-.venv/bin/python train_classifier.py --dataset binary --epochs 5 --batch-size 32
+# Stage 2A: 2-class Binary Verifier (5-Fold StratifiedGroupKFold CV + Full-Dev Refit)
+# Writes models/*_best.pt, results/cv_binary.json, and results/classifier_metrics.json
+.venv/bin/python train_classifier.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
 
-# Stage 2B: 4-class Collision Subtype Classifier (writes models/multiclass/*_best.pt & results/classifier_multiclass_metrics.json)
-.venv/bin/python train_classifier.py --dataset multiclass --epochs 5 --batch-size 32
+# Stage 2B: 4-class Collision Subtype Classifier (5-Fold StratifiedGroupKFold CV + Full-Dev Refit)
+# Writes models/multiclass/*_best.pt, results/cv_multiclass.json, and results/classifier_multiclass_metrics.json
+.venv/bin/python train_classifier.py --dataset multiclass --cv-folds 5 --epochs 5 --batch-size 32
 
 # Evaluate existing checkpoints on CPU/MPS without retraining
 .venv/bin/python train_classifier.py --dataset binary --eval-only
@@ -85,10 +85,11 @@ chmod 600 .env
 ```bash
 # Dry-run on a single image, folder, video (.mp4), or webcam (0) with Stage 1 + 2A + 2B
 .venv/bin/python detect.py \
-  --source path/to/frame_or_video.mp4 \
+  --source results/thai_curated/thai_scene_04.jpg \
   --camera cam_01 \
-  --yolo-conf 0.35 \
+  --yolo-conf 0.30 \
   --confirm-frames 3 \
+  --email safety-ops@example.com \
   --dry-run
 
 # Disable Stage 2B subtype model (run Stage 1 + Stage 2A only)
@@ -103,61 +104,70 @@ chmod 600 .env
   --to safety-ops@example.com \
   --camera cam_01 \
   --type "ชนท้าย (Rear-End)" \
-  --confidence 0.95 \
-  --stage1-conf 0.72 \
+  --confidence 0.9989 \
+  --stage1-conf 0.4276 \
   --dry-run
-```
-
-### 5. Automated Test Suite (`pytest`)
-```bash
-.venv/bin/pytest -v tests/test_system.py
 ```
 
 ## Anti-Leakage & Evaluation Protocol (0/0/0)
 
-Every dataset split enforces a **3-layer within-dataset zero-leakage guard** plus **cross-stage alignment**:
-1. **Video/Clip Grouping (`shared_video_ids = 0`)**: Frames from the same `video_id` are never split across `train`/`val`/`test`.
+Every dataset split enforces a **3-layer within-dataset zero-leakage guard**, **cross-stage alignment**, and **per-fold 5-fold CV zero-leakage verification**:
+1. **Video/Clip Grouping (`shared_video_ids = 0`)**: Frames from the same `video_id` are never split across `train`/`val`/`test` or CV folds.
 2. **Exact Deduplication (`shared_md5 = 0`)**: Byte-identical images are removed prior to splitting.
 3. **Perceptual Near-Duplicate Clustering (`cross_split_dhash_le_6 = 0`)**: 64-bit `dHash` (`9×8` grayscale, Hamming distance `<= 6`) clusters visually near-identical frames together with a percolation guard to prevent transitive mega-clusters.
-4. **Cross-Stage Zero-Leakage (`yolo_dataset` ↔ `cls_dataset` = `0/0/0`)**: `train_classifier.py --dataset binary` pins every cluster/video matching `data/yolo_dataset` to the exact same `train`/`val`/`test` partition and verifies zero cross-stage leakage (`cross_stage_audit` in `data/cls_dataset/split_summary.json`).
-5. **Strict Val-Only Tuning & LHT Preservation**: Confidence thresholds (`yolo_conf=0.35`, binary `best_threshold`) and best checkpoints are selected strictly on `val`; horizontal/vertical flips (`fliplr=0.0, flipud=0.0`) are disabled to preserve Left-Hand Traffic geometry.
+4. **Cross-Stage Zero-Leakage (`yolo_dataset` ↔ `cls_dataset` = `0/0/0`)**: `train_classifier.py --dataset binary` pins all `2,505` matching clusters to the exact same `train`/`val`/`test` partition as `data/yolo_dataset` (`0` conflicts, `0` cross-stage leaks verified in `data/cls_dataset/split_summary.json`).
+5. **Strict Val/OOF-Only Tuning & LHT Preservation**: Stage 1 `yolo_conf = 0.30` is selected strictly on `val` (`n=978`); Stage 2A binary decision thresholds (`OOF_thr`) and Full-Dev Refit epoch counts (median best fold epoch) are derived strictly from 5-fold out-of-fold predictions on `dev` without touching the held-out `test` split. Horizontal/vertical flips (`fliplr=0.0, flipud=0.0`) are disabled across all stages to preserve Left-Hand Traffic geometry.
 
-## Benchmark Summary (Held-Out Test Splits, 0/0/0 Within & Cross-Stage Verified)
+### Stratified Group 5-Fold Cross-Validation Results (Dev Pool, 5/5 Folds 0/0/0 Verified)
 
-Full IEEE-grade technical evaluation tables, curves, stratified validity analysis, and statistical tests are archived in `results/is_statistical_audit.json` and `results/evaluation_technique.pdf` (6-page A4 report).
+Both Stage 2A (`dev = 8,261`, `2,003` clusters) and Stage 2B (`dev = 2,531`, `343` clusters) were evaluated with `StratifiedGroupKFold(n_splits=5)` (`AdamW lr=3e-4, weight_decay=1e-2, batch=32, 5 ep/fold`), followed by **Full-Dev Refit** at the median best epoch before one-shot evaluation on the untouched held-out `test` split. Statistical significance across folds uses the **Nadeau-Bengio corrected resampled t-test** (`df = 4`, Holm-Bonferroni `m = 3`) alongside **OOF Exact McNemar** (`m = 3`).
 
-### Stage 1 & Stage 2 Model Comparison
+| Stage (Dev Pool) | Model | 5-Fold CV F1 (`mean ± SD`, `95% t-CI`) | 5-Fold CV Acc (`mean ± SD`) | CV FAR (`mean ± SD`) | OOF Thr / Refit Ep | Significance vs Active (`ShuffleNetV2`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Stage 2A** (`dev=8,261`, 5/5 `0/0/0`) | **ShuffleNetV2 x2.0** *(Active)* | **`0.9800 ± 0.0073`** `[0.9709–0.9891]` | **`98.70% ± 0.46%`** | **`0.85% ± 0.32%`** | `0.50` / `4 ep` | **Wins 5/5 folds** (`OOF F1 = 0.9801`) |
+| **Stage 2A** (`dev=8,261`) | EfficientNet-B7 | `0.9689 ± 0.0101` `[0.9564–0.9815]` | `97.98% ± 0.64%` | `1.56% ± 0.26%` | `0.61` / `4 ep` | NB `raw p = 0.0375` (`p_holm = 0.0750`); **OOF McNemar `p_holm = 1.3e-5`** |
+| **Stage 2A** (`dev=8,261`) | NASNet-A-Large | `0.9583 ± 0.0094` `[0.9466–0.9699]` | `97.29% ± 0.58%` | `2.03% ± 0.21%` | `0.51` / `4 ep` | **NB `p_holm = 0.0044 < 0.01`**; **OOF McNemar `p_holm < 1e-6`** |
+| **Stage 2B** (`dev=2,531`, 5/5 `0/0/0`) | **ShuffleNetV2 x2.0** *(Active)* | **`0.5394 ± 0.0284`** `[0.5041–0.5747]` | **`60.98% ± 2.26%`** | `19.56% ± 9.19%` | `argmax` / `3 ep` | **Wins 5/5 folds** (`OOF Macro-F1 = 0.5446`) |
+| **Stage 2B** (`dev=2,531`) | EfficientNet-B7 | `0.4744 ± 0.0304` `[0.4367–0.5121]` | `56.69% ± 2.72%` | `13.91% ± 0.91%` | `argmax` / `3 ep` | **NB `p_holm = 0.0014 < 0.01`** (`t = 10.54`); **OOF McNemar `p_holm = 5.1e-5`** |
+| **Stage 2B** (`dev=2,531`) | NASNet-A-Large | `0.4739 ± 0.0276` `[0.4395–0.5082]` | `55.35% ± 1.24%` | `20.70% ± 5.85%` | `argmax` / `3 ep` | **NB `p_holm = 0.0263 < 0.05`** (`t = 4.25`); **OOF McNemar `p_holm < 1e-6`** |
+
+## Benchmark Summary (Untouched Held-Out Test Splits, 0/0/0 Verified)
+
+Full IEEE-grade technical evaluation tables, curves, 5-fold CV breakdowns, stratified validity analysis, and statistical tests are archived in `results/is_statistical_audit.json` and `results/evaluation_technique.pdf` (6-page A4 report).
+
+### Stage 1 & Stage 2 Held-Out Test Comparison (Full-Dev Refit Models)
 
 | Stage | Model (Input / Params / GFLOPs) | Key Held-Out Test Metrics (Video-Block 95% CI) | Artifact JSON |
 | --- | --- | --- | --- |
-| **Stage 1** | **YOLO26m** (`640×640`, `21.77M`, `74.33 GFLOPs`, `conf=0.35`) | `n=993` (`374` vids): `mAP@0.5 = 0.6982`, `mAP@0.5:0.95 = 0.3882`, `P = 0.6836`, `R = 0.6632`, `F1 = 0.6732` | `results/yolo_metrics.json` |
-| **Stage 2A** | **ShuffleNetV2 x2.0** *(Active, `224×224`, `5.35M`, `1.16 GFLOPs`, `thr=0.76`)* | `n=1,507` (`382` vids, Cross-Stage `0/0/0`): `Acc = 97.94% [96.70–98.91%]`, `F1 = 96.76%`, `MCC = 0.9527`, `Spec = 99.12%`, `AUC = 0.9930`, `ECE15 = 0.0341`, `Brier = 0.0176`, **`FAR = 0.88%`** *(lowest)* | `results/classifier_metrics.json` |
-| **Stage 2A** | EfficientNet-B7 (`224×224`, `63.79M`, `10.34 GFLOPs`, `thr=0.53`) | `Acc = 98.01% [96.97–98.92%]`, `F1 = 96.89%`, `MCC = 0.9543`, `AUC = 0.9918`, `ECE15 = 0.0361`, `FAR = 1.27%` *(McNemar vs ShuffleNetV2 `p_holm = 1.000`, ns)* | `results/classifier_metrics.json` |
-| **Stage 2A** | NASNet-A-Large (`224×224`, `84.73M`, `20.56 GFLOPs`, `thr=0.64`) | `Acc = 97.48% [96.46–98.32%]`, `F1 = 96.05%`, `MCC = 0.9421`, `AUC = 0.9947`, `ECE15 = 0.0367`, `FAR = 1.47%` *(McNemar vs ShuffleNetV2 `p_holm = 0.768`, ns)* | `results/classifier_metrics.json` |
-| **Stage 2B** | **ShuffleNetV2 x2.0** *(Active, 4-Class Pure `argmax`, Full-Frame)* | `n=401` (`62` clips / `108` segs): **Frame `Acc = 64.59% [57.00–72.23%]`**, **`Macro-F1 = 0.5319`**, **`MCC = 0.4862`**, **`FAR = 10.53%`**, **`ECE15 = 0.1044`**, Clip 4c `58.06%`, **Seg 4c `75.93%` / 3c `80.56%`**, **Rear vs Lateral `85.65%`** (`n=230`) — **wins `p_holm = 0.001275 < 0.01`** | `results/classifier_multiclass_metrics.json` |
-| **Stage 2B** | EfficientNet-B7 (4-Class Pure `argmax`) | Frame `Acc = 56.86%`, `Macro-F1 = 0.4525`, `MCC = 0.3617`, `FAR = 11.11%`, Clip 4c `43.55%`, Seg 4c `64.81%` / 3c `69.44%`, Rear vs Lateral `86.09%` | `results/classifier_multiclass_metrics.json` |
-| **Stage 2B** | NASNet-A-Large (4-Class Pure `argmax`) | Frame `Acc = 55.86%`, `Macro-F1 = 0.4709`, `MCC = 0.3520`, `FAR = 20.47%`, Clip 4c `50.00%`, Seg 4c `63.89%` / 3c `69.44%`, Rear vs Lateral `78.70%` | `results/classifier_multiclass_metrics.json` |
+| **Stage 1** | **YOLO26m** (`640×640`, `21.77M`, `74.33 GFLOPs`, `10 ep, b=8, conf=0.30`) | `n=993` (`374` vids): **`mAP@0.5 = 0.6939`**, `mAP@0.5:0.95 = 0.3865`, `P = 0.6853`, `R = 0.7027`, **`F1 = 0.6939`** | `results/yolo_metrics.json` |
+| **Stage 2A** | **ShuffleNetV2 x2.0** *(Active, `224×224`, `5.35M`, `1.16 GFLOPs`, `OOF_thr=0.50`)* | `n=1,507` (`382` vids, Cross-Stage `0/0/0`): **`Acc = 98.21% [96.98–99.20%]`**, **`F1 = 97.18% [95.30–98.75%]`**, **`MCC = 0.9589`**, **`Spec = 99.32%`**, `AUC = 0.9864`, `PR-AUC = 0.9885`, `ECE15 = 0.0346`, **`Brier = 0.0147`**, **`FAR = 0.68%`** *(lowest; Clip Acc `96.07%`)* | `results/classifier_metrics.json` |
+| **Stage 2A** | EfficientNet-B7 (`224×224`, `63.79M`, `10.34 GFLOPs`, `OOF_thr=0.61`) | `Acc = 97.61% [96.48–98.69%]`, `F1 = 96.27%`, `MCC = 0.9452`, `Spec = 98.43%`, `AUC = 0.9933`, `ECE15 = 0.0286`, `Brier = 0.0210`, `FAR = 1.57%`, Clip Acc `91.88%` *(Clip McNemar vs ShuffleNetV2 `p_holm = 0.0004 < 0.01`)* | `results/classifier_metrics.json` |
+| **Stage 2A** | NASNet-A-Large (`224×224`, `84.73M`, `20.56 GFLOPs`, `OOF_thr=0.51`) | `Acc = 96.95% [95.78–97.99%]`, `F1 = 95.22%`, `MCC = 0.9298`, `Spec = 98.14%`, `AUC = 0.9895`, `ECE15 = 0.0366`, `Brier = 0.0252`, `FAR = 1.86%` *(Frame McNemar vs ShuffleNetV2 `p_holm = 0.0101 < 0.05`)* | `results/classifier_metrics.json` |
+| **Stage 2B** | **ShuffleNetV2 x2.0** *(Active, 4-Class Pure `argmax`, Full-Frame)* | `n=401` (`62` clips / `108` segs): **Frame `Acc = 65.59% [58.29–73.52%]`**, **`Macro-F1 = 0.5497 [0.4835–0.6161]`**, **`MCC = 0.5060`**, **`ECE15 = 0.0898`**, `Rear-End F1 = 0.802`, `T-Bone F1 = 0.503`, Clip 4c `56.45%`, **Seg 4c `75.00%` / 3c `80.56%`**, **Rear vs Lateral `86.09%`** (`n=230`) | `results/classifier_multiclass_metrics.json` |
+| **Stage 2B** | EfficientNet-B7 (4-Class Pure `argmax`) | Frame `Acc = 62.59% [54.92–70.82%]`, `Macro-F1 = 0.4941`, `MCC = 0.4588`, `ECE15 = 0.1598`, `Rear-End F1 = 0.814`, `T-Bone F1 = 0.274`, Clip 4c `56.45%`, Seg 4c `71.30%` / 3c `74.07%`, Rear vs Lateral `82.17%` | `results/classifier_multiclass_metrics.json` |
+| **Stage 2B** | NASNet-A-Large (4-Class Pure `argmax`) | Frame `Acc = 54.11% [46.37–63.09%]`, `Macro-F1 = 0.4272`, `MCC = 0.3184`, `ECE15 = 0.2272`, `Rear-End F1 = 0.641`, `T-Bone F1 = 0.236`, Clip 4c `40.32%`, Seg 4c `62.96%` / 3c `65.74%`, Rear vs Lateral `76.09%` | `results/classifier_multiclass_metrics.json` |
 
 ### Synchronized Batch=1 Streaming Latency (Apple M4 MPS & CPU)
 
-| Pipeline Path (Active ShuffleNetV2 x2.0) | Batch=1 Streaming MPS (`torch.mps.synchronize()`, `n=60`) | Batched MPS Throughput (`b=16/32`) | Batch=1 CPU (`8 threads`, `960×720`) |
+| Pipeline Path (Active ShuffleNetV2 x2.0) | Batch=1 Streaming MPS (`torch.mps.synchronize()`, `n=60`) | Batched MPS Throughput (`b=8/32`) | Batch=1 CPU (`8 threads`, `960×720`, `n=10`) |
 | --- | --- | --- | --- |
-| **Stage 1 Only (YOLO26m — Normal Traffic >95%)** | **`37.10 ms`** (`p50=36.86`, `p95=39.48`, **`27.0 FPS`**) | `2.68 ms` (`373.4 FPS`, `b=16`) | `91.67 ms` (`10.91 FPS`) |
-| **Stage 1 + Stage 2A (Binary Gate)** | **`43.91 ms`** (`p95=47.09`, **`22.8 FPS`**) *(vs EffNet `82.68 ms`, NASNet `104.97 ms`)* | `5.24 ms` (`190.8 FPS`) | `137.10 ms` (`7.29 FPS`) |
-| **Full 3-Stage (YOLO26m + 2A + 2B Subtype)** | **`56.04 ms`** (`p95=60.56`, **`17.8 FPS`**) *(vs EffNet `128.15 ms`, NASNet `176.19 ms`)* | `7.39 ms` (`135.3 FPS`) | `182.82 ms` (`5.47 FPS`) |
+| **Stage 1 Only (YOLO26m — Normal Traffic >95%)** | **`32.15 ms`** (`p50=32.11`, `p95=32.59`, **`31.1 FPS`** *> 30 FPS*) | `1.77 ms` (`566.2 FPS`, `b=8`) | `85.01 ms` (`11.76 FPS`) |
+| **Stage 1 + Stage 2A (Binary Gate)** | **`41.23 ms`** (`p95=41.73`, **`24.3 FPS`**) *(vs EffNet `73.71 ms`, NASNet `100.29 ms`)* | `5.32 ms` (`188.0 FPS`) | `132.21 ms` (`7.56 FPS`) |
+| **Full 3-Stage (YOLO26m + 2A + 2B Subtype)** | **`52.89 ms`** (`p95=53.45`, **`18.9 FPS`**) *(vs EffNet `116.51 ms`, NASNet `169.37 ms`)* | `7.71 ms` (`129.7 FPS`) | `180.47 ms` (`5.54 FPS`) |
 
-### True Zero-Cross-Stage-Leakage End-to-End Ablation (`n=993` Unseen Test Frames, `Stage 2A thr=0.76`)
+### True Zero-Cross-Stage-Leakage End-to-End Ablation (`n=993` Unseen Test Frames, `Stage 2A OOF_thr=0.50`)
 
 | YOLO Conf | Stage 1 Only (`P / R / F1 / FAR / FP`) | Stage 1 + Stage 2A (`P / R / F1 / FAR / FP`) | FP Filtered / TP Lost | FAR Reduction | MCC (`S1 -> S1+2A`) |
 | --- | --- | --- | --- | --- | --- |
-| `0.20` | `96.74% / 93.91% / 95.30% / 2.55% (14)` | `97.62% / 92.55% / 95.02% / 1.82% (10)` | `-4 / -6` | **`-28.6%`** | `0.9165 -> 0.9129` |
-| `0.25` | `96.68% / 92.10% / 94.34% / 2.55% (14)` | `97.57% / 90.74% / 94.04% / 1.82% (10)` | `-4 / -6` | **`-28.6%`** | `0.9005 -> 0.8972` |
-| `0.35` *(Val-Opt)* | `97.06% / 81.94% / 88.86% / 2.00% (11)` | `97.83% / 81.26% / 88.78% / 1.45% (8)` | `-3 / -3` | **`-27.5%`** | `0.8201 -> 0.8214` |
-| `0.40` *(Strict)* | `97.37% / 75.17% / 84.84% / 1.64% (9)` | **`97.94%` / `74.94%` / `84.91%` / `1.27%` (7)** | `-2 / -1` | **`-22.6%`** | `0.7692 -> 0.7723` |
+| `0.20` | `97.76% / 88.71% / 93.02% / 1.64% (9)` | `98.24% / 88.26% / 92.98% / 1.27% (7)` | `-2 / -2` | **`-22.6%`** | `0.8818 -> 0.8824` |
+| `0.25` | `97.94% / 85.78% / 91.46% / 1.45% (8)` | `98.44% / 85.55% / 91.55% / 1.09% (6)` | `-2 / -1` | **`-24.8%`** | `0.8591 -> 0.8617` |
+| `0.30` *(Val-Opt)* | `98.37% / 81.72% / 89.27% / 1.09% (6)` | **`98.90%` / `81.49%` / `89.36%` / `0.73%` (4)** | `-2 / -1` | **`-33.0%`** | **`0.8298 -> 0.8327`** |
+| `0.35` *(Mid)* | `98.21% / 74.49% / 84.72% / 1.09% (6)` | `98.80% / 74.27% / 84.79% / 0.73% (4)` | `-2 / -1` | **`-33.0%`** | `0.7711 -> 0.7743` |
+| `0.40` *(Strict)* | `97.96% / 65.01% / 78.15% / 1.09% (6)` | **`98.63%` / `65.01%` / `78.37%` / `0.73%` (4)** | **`-2 / 0`** | **`-33.0%`** | **`0.6960 -> 0.7014`** |
 
-- **Thailand Zero-Shot Cross-Domain (`51` accident + `5` normal `normal_01..05.jpg`, `Stage 2A thr=0.76`)**: `3/51 (5.88%, Wilson CI [2.0%, 15.9%])` at `conf=0.40/0.35`, `6/51 (11.76%)` at `conf=0.25`, `9/51 (17.65%)` at `conf=0.15`, with **`0/5 (0.0%, Wilson CI [0.0%, 43.5%])`** false alarms on normal Thai roadways across all thresholds. Live `thai_cm_03` (`thai_scene_03.jpg`) verification: Stage 1 `43.19%`, Stage 2A `99.14%`, Stage 2B `ชนท้าย (Rear-End)`.
+- **Thailand Zero-Shot Cross-Domain (`51` accident + `5` normal `normal_01..05.jpg`, `Stage 2A OOF_thr=0.50`)**: `1/51 (1.96%, Wilson CI [0.35%, 10.30%])` at `conf=0.40/0.35/0.30`, `2/51 (3.92%, Wilson CI [1.08%, 13.22%])` at `conf=0.25`, `4/51 (7.84%, Wilson CI [3.09%, 18.50%])` at `conf=0.15`, with **`0/5 (0.0%, Wilson CI [0.0%, 43.45%])`** false alarms on normal Thai roadways across all thresholds. Live `cam_01` (`thai_scene_04.jpg`, default `conf=0.30`) verification: Stage 1 `42.76%`, Stage 2A `99.89%`, Stage 2B `ชนท้าย (Rear-End)`.
 
-## Dataset Provenance & Backbone Citations
+## Dataset Provenance & Citations
 
 Raw corpora stored locally under `data/raw/` (excluded from git; obtain under each dataset's respective license):
 - **`bmd45_normal_cctv`**: Normal traffic CCTV frames (`0_normal` negative corpus).
@@ -166,11 +176,13 @@ Raw corpora stored locally under `data/raw/` (excluded from git; obtain under ea
 - **`sherlockab_cctv`**: Balanced CCTV accident/normal frames for binary evaluation.
 - **`caviar_nexar_multiclass`**: Multi-class road collision clips (`0_normal`, `1_rear_end`, `2_t_bone`, `3_sideswipe`) for Stage 2B subtype classification.
 
-Key model architectures cited in this work:
+Key model architectures & statistical methods cited in this work:
 - **YOLO26**: Ultralytics YOLO framework (`ultralytics`).
 - **ShuffleNetV2**: N. Ma, X. Zhang, H.-T. Zheng, and J. Sun, *"ShuffleNet V2: Practical Guidelines for Efficient CNN Architecture Design,"* ECCV 2018.
 - **EfficientNet**: M. Tan and Q. V. Le, *"EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks,"* ICML 2019.
 - **NASNet**: B. Zoph, V. Vasudevan, J. Shlens, and Q. V. Le, *"Learning Transferable Architectures for Scalable Image Recognition,"* CVPR 2018.
+- **Holm-Bonferroni**: S. Holm, *"A Simple Sequentially Rejective Multiple Test Procedure,"* Scand. J. Stat., vol. 6, no. 2, pp. 65-70, 1979.
+- **Corrected Resampled t-Test**: C. Nadeau and Y. Bengio, *"Inference for the Generalization Error,"* Machine Learning, vol. 52, no. 3, pp. 239-281, 2003.
 
 ## CCTV Privacy, Security & PDPA Notice
 

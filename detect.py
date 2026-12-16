@@ -22,7 +22,7 @@ YOLO_WEIGHTS = Path("models/yolo26m_best.pt")                         # โม�
 CLS_WEIGHTS = Path("models/shufflenet_v2_best.pt")                    # โมเดล Stage 2A (ยืนยันอุบัติเหตุความแม่นยำสูง)
 SUBTYPE_CLS_WEIGHTS = Path("models/multiclass/shufflenet_v2_best.pt") # โมเดล Stage 2B เสริม (แยกประเภทการชน 3 แบบ)
 SNAPSHOT_DIR = Path("results/alert_snapshots")                        # โฟลเดอร์บันทึกภาพหลักฐานพร้อมแถบข้อมูล
-DEFAULT_YOLO_CONF = 0.35                                              # ค่า conf เหมาะสมสุดจากชุด Val ใน yolo_metrics.json
+DEFAULT_YOLO_CONF = 0.30                                              # ค่า conf เหมาะสมสุดจากชุด Val ใน yolo_metrics.json (10 ep)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 BOX_LABELS = {"1_rear_end": "REAR-END", "2_t_bone": "T-BONE", "3_sideswipe": "SIDESWIPE", "1_accident": "ACCIDENT"}
 EMAIL_LABELS = {
@@ -69,19 +69,32 @@ def _unique_snap_tag(img_file: Path, stem_counts: Counter, used_tags: set[str]) 
     return tag
 
 
-def read_image_bgr(path: Path) -> np.ndarray | None:
+def read_image_bgr(path: str | Path) -> np.ndarray | None:
     """อ่านภาพด้วย numpy+imdecode เพื่อรองรับพาธภาษาไทย/Unicode บนทุก OS"""
-    data = np.fromfile(str(path), dtype=np.uint8) if path.is_file() else np.empty(0, dtype=np.uint8)
+    p = Path(path)
+    data = np.fromfile(str(p), dtype=np.uint8) if p.is_file() else np.empty(0, dtype=np.uint8)
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size > 0 else None
 
 
-def write_image_bgr(path: Path, image_bgr: np.ndarray) -> bool:
+def write_image_bgr(path: str | Path, image_bgr: np.ndarray) -> bool:
     """บันทึกภาพด้วย imencode เพื่อรองรับพาธภาษาไทย/Unicode บนทุก OS"""
-    ok, buf = cv2.imencode(path.suffix or ".jpg", image_bgr)
+    if image_bgr is None or getattr(image_bgr, "size", 0) == 0:
+        return False
+    p = Path(path)
+    ok, buf = cv2.imencode(p.suffix or ".jpg", image_bgr)
     if ok:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(buf.tobytes())
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(buf.tobytes())
     return bool(ok)
+
+
+def _ensure_bgr(frame: np.ndarray) -> np.ndarray:
+    """ปรับภาพให้เป็น BGR 3 ช่องเสมอ (รองรับกรณีเฟรมขาวดำ 2D หรือ BGRA 4 ช่อง)"""
+    if frame.ndim == 2:
+        return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+    if frame.ndim == 3 and frame.shape[2] == 4:
+        return cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+    return frame
 
 
 def format_video_timecode(frame_index: int, fps: float) -> str:
@@ -102,6 +115,7 @@ def add_evidence_footer(
     video_timecode: str | None = None, frame_index: int | None = None,
 ) -> np.ndarray:
     """เพิ่มแถบหลักฐานสีเข้มด้านล่างภาพ (ASCII ล้วน) แสดงรหัสกล้อง เวลา ICT พิกัด GPS และประเภทการชน"""
+    frame_bgr = _ensure_bgr(frame_bgr)
     _, img_w = frame_bgr.shape[:2]
     ts_text = _ascii_safe(timestamp_ict or datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d %H:%M:%S ICT"), "ICT")
     parts = [f"CAM: {_ascii_safe(camera_id, 'CCTV')}", ts_text]
@@ -119,7 +133,7 @@ def add_evidence_footer(
     thick = 2 if scale >= 0.58 else 1
     (tw, th), base = cv2.getTextSize(lines[0], font, scale, thick)
 
-    # ย่อฟอนต์หรือแบ่ง 2 บรรทัดอัตโนมัติเมื่อภาพแคบเพื่อไม่ให้ข้อความหลุดขอบ
+    # ย่อฟอนต์หรือแบ่ง 2 บรรทัดอัตโนมัติเมื่อภาพแคบ พร้อมตรวจความกว้างจริงไม่ให้ข้อความหลุดขอบ
     if tw > max_w:
         fit = scale * (max_w / max(1, tw))
         if fit >= 0.36:
@@ -129,6 +143,12 @@ def add_evidence_footer(
             lines = [" | ".join(parts[:mid]), " | ".join(parts[mid:])]
             widest = max(cv2.getTextSize(ln, font, 0.38, 1)[0][0] for ln in lines)
             scale, thick = max(0.28, min(0.45, 0.38 * (max_w / max(1, widest)))), 1
+        for _ in range(4):
+            cur_w = max(cv2.getTextSize(ln, font, scale, thick)[0][0] for ln in lines)
+            if cur_w <= max_w or scale <= 0.25:
+                break
+            scale = max(0.25, scale * (max_w / cur_w) * 0.97)
+            thick = 2 if (len(lines) == 1 and scale >= 0.58) else 1
         (_, th), base = cv2.getTextSize(lines[0], font, scale, thick)
 
     gap = max(8, int(round(th * 0.65)))
@@ -219,12 +239,25 @@ def check_frame(
     """ตรวจ 1 เฟรม: Stage 1 หากกรอบ -> ครอป +20% ให้ Stage 2A ยืนยัน -> ส่งภาพเต็มเฟรมให้ Stage 2B แยกประเภทการชน"""
     yolo_conf = _validate_conf("yolo_conf", yolo_conf)
     cls_conf = _validate_conf("cls_conf", cls_conf)
+    default_cls = classes[1] if len(classes) == 2 else "1_accident"
+    if frame_bgr is None or getattr(frame_bgr, "size", 0) == 0 or frame_bgr.ndim < 2:
+        email_label = EMAIL_LABELS.get(default_cls, default_cls)
+        box_tag = _ascii_safe(BOX_LABELS.get(default_cls, default_cls.upper()), "ACCIDENT")
+        if return_details:
+            return {
+                "found": False, "prob": 0.0, "cls_key": default_cls, "box_tag": box_tag, "label": email_label,
+                "annotated": frame_bgr, "boxes": [], "probs": None, "subtype_probs": None, "stage1_conf": None,
+            }
+        res = (False, 0.0, email_label, frame_bgr)
+        return (*res, None) if return_probs else res
+
+    frame_bgr = _ensure_bgr(frame_bgr)
     img_h, img_w = frame_bgr.shape[:2]
     annotated = frame_bgr.copy()
     threshold = default_cls_conf(classes) if cls_conf is None else cls_conf
     results = yolo_model.predict(frame_bgr, conf=yolo_conf, device=device, verbose=False)
 
-    found, best_prob, best_cls = False, 0.0, (classes[1] if len(classes) == 2 else "1_accident")
+    found, best_prob, best_cls = False, 0.0, default_cls
     best_probs = best_sub_probs = best_s1_conf = sub_probs_frame = None
     matched_boxes: list[tuple[int, int, int, int]] = []
 
@@ -235,7 +268,7 @@ def check_frame(
         if bw <= 0 or bh <= 0:
             continue
         raw_conf = getattr(box, "conf", None)
-        yolo_box_conf = float(raw_conf[0].item()) if raw_conf is not None else None
+        yolo_box_conf = float(raw_conf[0]) if (raw_conf is not None and len(raw_conf) > 0) else None
 
         # ตัดภาพเฉพาะจุดชนพร้อมขยายขอบบริบทเพิ่มด้านละ 20% ให้ Stage 2A ตรวจสอบ (ตรงโดเมนชุดเทรนครอป)
         cx1, cy1 = max(0, int(x1 - 0.20 * bw)), max(0, int(y1 - 0.20 * bh))
@@ -252,12 +285,12 @@ def check_frame(
         found, sub_probs = True, None
         matched_boxes.append((x1, y1, x2, y2))
         # ส่งภาพเต็มเฟรม (frame_bgr) ให้ Stage 2B เพื่อให้ตรงโดเมน full-frame ของชุดเทรน cls_multiclass
-        if subtype_model is not None and subtype_tf is not None and subtype_classes:
+        if subtype_model is not None and subtype_tf is not None and subtype_classes and len(subtype_classes) >= 2:
             if sub_probs_frame is None:
                 sub_probs_frame = predict_crop_probs(frame_bgr, subtype_model, subtype_tf, device)
             sub_probs = sub_probs_frame
             _, pred_cls, _ = summarize_probs(sub_probs, subtype_classes)
-        if acc_prob > best_prob:
+        if best_probs is None or acc_prob > best_prob:
             best_prob, best_cls, best_probs, best_sub_probs, best_s1_conf = acc_prob, pred_cls, probs, sub_probs, yolo_box_conf
 
         _draw_bbox_pill(annotated, (x1, y1, x2, y2), BOX_LABELS.get(pred_cls, pred_cls.upper()), acc_prob)
@@ -289,10 +322,11 @@ def run_detect(
     yolo_path = YOLO_WEIGHTS if yolo_weights is None else Path(yolo_weights)
     cls_path = CLS_WEIGHTS if cls_weights is None else Path(cls_weights)
     snap_dir = SNAPSHOT_DIR if output_dir is None else Path(output_dir)
-    confirm_n, src_path = max(1, int(confirm_frames)), Path(source)
-    is_stream = source.isdigit() or "://" in source
+    source_str = str(source)
+    confirm_n, src_path = max(1, int(confirm_frames)), Path(source_str)
+    is_stream = source_str.isdigit() or "://" in source_str
     if not is_stream and not src_path.exists():
-        raise FileNotFoundError(f"ไม่พบไฟล์หรือโฟลเดอร์อินพุต: {source}")
+        raise FileNotFoundError(f"ไม่พบไฟล์หรือโฟลเดอร์อินพุต: {source_str}")
     for path, name in ((yolo_path, "Stage 1 (YOLO)"), (cls_path, "Stage 2 (Classifier)")):
         if not path.is_file():
             raise FileNotFoundError(f"ไม่พบไฟล์โมเดล {name}: {path}")
@@ -307,7 +341,7 @@ def run_detect(
     if sub_classes is not None and len(sub_classes) <= 2:
         raise ValueError(f"โมเดล Stage 2B (Subtype) ต้องมีมากกว่า 2 คลาส (พบ {sub_classes})")
     res_loc, res_lat, res_lon, _ = resolve_location_fields(camera_id, location, lat, lon, cameras_path)
-    safe_cam = "".join("_" if c in '/\\:\r\n\t' else c for c in camera_id).replace("..", "_").strip() or "cam"
+    safe_cam = "".join("_" if (ord(c) < 32 or ord(c) == 127 or c in '<>:"/\\|?*') else c for c in str(camera_id)).replace("..", "_").strip(". ") or "cam"
     snap_dir.mkdir(parents=True, exist_ok=True)
 
     def _inspect(frame):
@@ -364,28 +398,29 @@ def run_detect(
         avg_ms = (elapsed * 1000.0 / inspected) if inspected > 0 else 0.0
         avg_fps = (inspected / elapsed) if inspected > 0 else 0.0
         if is_dir:
-            print(f"ประมวลผลโฟลเดอร์เสร็จสิ้น: {len(files)} ภาพ | พบอุบัติเหตุ {detected} ภาพ | แจ้งเตือน {alerts_sent} ครั้ง | เฉลี่ย {avg_ms:.1f} ms/ภาพ ({avg_fps:.1f} FPS)")
+            count_lbl = f"{inspected}/{len(files)}" if inspected != len(files) else str(inspected)
+            print(f"ประมวลผลโฟลเดอร์เสร็จสิ้น: {count_lbl} ภาพ | พบอุบัติเหตุ {detected} ภาพ | แจ้งเตือน {alerts_sent} ครั้ง | เฉลี่ย {avg_ms:.1f} ms/ภาพ ({avg_fps:.1f} FPS)")
         else:
             print(f"ประมวลผลภาพเสร็จสิ้น: 1 ภาพ | พบอุบัติเหตุ {detected} | แจ้งเตือน {alerts_sent} | ใช้เวลา {avg_ms:.1f} ms ({avg_fps:.1f} FPS)")
         return {
-            "mode": "directory" if is_dir else "image", "processed": len(files), "detections": detected,
+            "mode": "directory" if is_dir else "image", "processed": inspected, "detections": detected,
             "alerts": alerts_sent, "cls_conf": threshold, "subtype_enabled": sub_model is not None,
             "avg_ms": round(avg_ms, 2), "fps": round(avg_fps, 2),
         }
 
     # กรณีที่ 3: วิดีโอ / กล้อง / RTSP พร้อมเฉลี่ยความน่าจะเป็นข้ามเฟรมยืนยันและวาดป้ายกรอบให้ตรงผลเฉลี่ย
-    cap = cv2.VideoCapture(int(source) if source.isdigit() else str(source))
-    if not cap.isOpened():
-        raise FileNotFoundError(f"ไม่สามารถเปิดวิดีโอได้: {source}")
-    raw_fps = cap.get(cv2.CAP_PROP_FPS)
-    fps = float(raw_fps) if (raw_fps and np.isfinite(raw_fps) and raw_fps > 0) else 30.0
+    cap = cv2.VideoCapture(int(source_str) if source_str.isdigit() else source_str)
     frame_idx = streak = detections = alerts_sent = 0
     s_probs, s_sub, s_s1 = [], [], []
     t0 = time.perf_counter()
     try:
+        if not cap.isOpened():
+            raise FileNotFoundError(f"ไม่สามารถเปิดวิดีโอได้: {source_str}")
+        raw_fps = cap.get(cv2.CAP_PROP_FPS)
+        fps = float(raw_fps) if (raw_fps and np.isfinite(raw_fps) and raw_fps > 0) else 30.0
         while True:
             ok, frame = cap.read()
-            if not ok or frame is None:
+            if not ok or frame is None or frame.size == 0:
                 break
             frame_idx += 1
             info = _inspect(frame)
@@ -434,7 +469,7 @@ def run_detect(
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description="ตรวจจับ ยืนยันอุบัติเหตุ แยกประเภทการชน และแจ้งเตือนพร้อมสถานที่-เวลา")
     p.add_argument("--source", required=True, help="ไฟล์ภาพ โฟลเดอร์ภาพ วิดีโอ (.mp4) หรือ 0 สำหรับเว็บแคม")
-    p.add_argument("--email", dest="email_to", default=os.environ.get("ALERT_EMAIL"), help="อีเมลผู้รับ (อ่านจาก .env อัตโนมัติ)")
+    p.add_argument("--email", dest="email_to", default=os.environ.get("ALERT_EMAIL") or None, help="อีเมลผู้รับ (อ่านจาก .env อัตโนมัติ)")
     p.add_argument("--camera", dest="camera_id", default="cam_01", help="รหัสกล้อง CCTV (ดึงพิกัดจาก cameras.json)")
     p.add_argument("--location", default=None, help="ระบุชื่อสถานที่เอง")
     p.add_argument("--lat", type=float, default=None, help="ละติจูด GPS")
@@ -454,6 +489,6 @@ if __name__ == "__main__":
     p.add_argument("--dry-run", action="store_true", help="โหมดทดสอบ (จำลองส่งเมล ไม่ต่อ SMTP จริง)")
     p.add_argument("--device", default=None, help="อุปกรณ์ประมวลผล เช่น mps, cuda, cpu")
     args = p.parse_args()
-    if args.email_to is None and args.dry_run:
+    if not args.email_to and args.dry_run:
         args.email_to = "dry-run@example.com"
     run_detect(**vars(args))
