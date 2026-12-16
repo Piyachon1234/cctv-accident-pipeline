@@ -8,7 +8,7 @@ Two-stage cascaded deep learning pipeline for automated CCTV road accident detec
 CCTV Frame / Video / RTSP
    │
    ▼
-Stage 1: YOLO26m (train_yolo.py)
+Stage 1: YOLO26m (train_yolo26m.py)
    │  1-class accident localization (640×640, 10 ep, LHT zero-flip, val-optimal conf=0.30)
    ├──► +20% padded ROI crop ──► Stage 2A: Binary Verifier (ShuffleNetV2 x2.0)
    │                               0_normal vs 1_accident (5-Fold CV + Full-Dev Refit, OOF_thr=0.50)
@@ -29,14 +29,17 @@ Stage 1: YOLO26m (train_yolo.py)
 
 ```text
 cctv-accident-pipeline/
-├── train_yolo.py         # Stage 1 (317 lines): Prepare 0/0/0 YOLO dataset + train/eval YOLO26m
-├── train_classifier.py   # Stage 2A & 2B (1,982 lines): 5-Fold StratifiedGroupKFold CV + Full-Dev Refit
-├── detect.py             # End-to-end inference (494 lines): Stage 1 + 2A + 2B + snapshot + alert
-├── alert.py              # Alert engine (328 lines): Thai UTF-8 SMTP TLS, GPS resolver, UTC+7, 0600 JSONL
-├── cameras.json          # CCTV camera registry (5 cameras: location, road, province, GPS lat/lon)
-├── requirements.txt      # Reproducible Python dependency bounds (incl. tzdata)
-├── .env.example          # Safe SMTP / recipient template (copy to .env; never commit .env)
-└── .gitignore            # Excludes .env, data/, models/, *.pt, results/, runs/
+├── train_yolo26m.py          # Stage 1: Prepare 0/0/0 YOLO dataset + train/eval YOLO26m
+├── train_shufflenet_v2.py    # Stage 2A/2B Active Winner: ShuffleNetV2 x2.0 architecture & CLI runner
+├── train_efficientnet_b7.py  # Stage 2A/2B Baseline: EfficientNet-B7 architecture & CLI runner
+├── train_nasnet_a_large.py   # Stage 2A/2B Baseline: NASNet-A-Large architecture & CLI runner
+├── classifier_core.py        # Shared Stage 2 engine: 3-Layer Zero-Leakage, 5-Fold CV & All-3 Comparison Runner
+├── detect.py                 # End-to-end inference: Stage 1 + 2A + 2B + evidence snapshot + alert
+├── alert.py                  # Alert engine: Thai UTF-8 SMTP TLS, GPS resolver, UTC+7 BE/ISO, 0600 JSONL
+├── cameras.json              # CCTV camera registry (5 cameras: location, road, province, GPS lat/lon)
+├── requirements.txt          # Reproducible Python dependency bounds (incl. tzdata)
+├── .env.example              # Safe SMTP / recipient template (copy to .env; never commit .env)
+└── .gitignore                # Excludes .env, data/, models/, *.pt, results/, runs/
 ```
 
 Runtime directories (`data/`, `models/`, `results/`) are intentionally gitignored and created automatically when running the scripts.
@@ -57,28 +60,33 @@ chmod 600 .env
 
 ## Usage (CLI Commands)
 
-### 1. Stage 1 — Train / Evaluate YOLO26m (`train_yolo.py`)
+### 1. Stage 1 — Train / Evaluate YOLO26m (`train_yolo26m.py`)
 ```bash
 # Train & evaluate on held-out Test split (saves models/yolo26m_best.pt & results/yolo_metrics.json)
-.venv/bin/python train_yolo.py --epochs 10 --close-mosaic 2 --warmup-epochs 1.0 --imgsz 640 --batch 8
+.venv/bin/python train_yolo26m.py --epochs 10 --close-mosaic 2 --warmup-epochs 1.0 --imgsz 640 --batch 8
 
 # Evaluate existing checkpoint only
-.venv/bin/python train_yolo.py --eval-only --batch 8
+.venv/bin/python train_yolo26m.py --eval-only --batch 8
 ```
 
-### 2. Stage 2A & 2B — Train / Evaluate Classifiers (`train_classifier.py`)
+### 2. Stage 2A & 2B — Train / Evaluate Classifiers (Per-Model & All-3 Comparison)
 ```bash
-# Stage 2A: 2-class Binary Verifier (5-Fold StratifiedGroupKFold CV + Full-Dev Refit)
-# Writes models/*_best.pt, results/cv_binary.json, and results/classifier_metrics.json
-.venv/bin/python train_classifier.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
+# Train/evaluate a single model directly via its per-model script (Stage 2A binary or Stage 2B multiclass)
+.venv/bin/python train_shufflenet_v2.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train_efficientnet_b7.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train_nasnet_a_large.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
 
-# Stage 2B: 4-class Collision Subtype Classifier (5-Fold StratifiedGroupKFold CV + Full-Dev Refit)
-# Writes models/multiclass/*_best.pt, results/cv_multiclass.json, and results/classifier_multiclass_metrics.json
-.venv/bin/python train_classifier.py --dataset multiclass --cv-folds 5 --epochs 5 --batch-size 32
+# Run all 3 models with 5-Fold StratifiedGroupKFold CV + Full-Dev Refit + statistical tests
+# Stage 2A (Binary Verifier): writes models/*_best.pt, results/cv_binary.json, results/classifier_metrics.json
+.venv/bin/python classifier_core.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
 
-# Evaluate existing checkpoints on CPU/MPS without retraining
-.venv/bin/python train_classifier.py --dataset binary --eval-only
-.venv/bin/python train_classifier.py --dataset multiclass --eval-only --models-dir models/multiclass
+# Stage 2B (4-Class Collision Subtype): writes models/multiclass/*_best.pt, results/cv_multiclass.json, results/classifier_multiclass_metrics.json
+.venv/bin/python classifier_core.py --dataset multiclass --cv-folds 5 --epochs 5 --batch-size 32
+
+# Evaluate existing checkpoints on CPU/MPS without retraining (all 3 models or single per-model script)
+.venv/bin/python classifier_core.py --dataset binary --eval-only
+.venv/bin/python classifier_core.py --dataset multiclass --eval-only --models-dir models/multiclass
+.venv/bin/python train_shufflenet_v2.py --dataset binary --eval-only
 ```
 
 ### 3. End-to-End Detection & Alerting (`detect.py`)
@@ -115,7 +123,7 @@ Every dataset split enforces a **3-layer within-dataset zero-leakage guard**, **
 1. **Video/Clip Grouping (`shared_video_ids = 0`)**: Frames from the same `video_id` are never split across `train`/`val`/`test` or CV folds.
 2. **Exact Deduplication (`shared_md5 = 0`)**: Byte-identical images are removed prior to splitting.
 3. **Perceptual Near-Duplicate Clustering (`cross_split_dhash_le_6 = 0`)**: 64-bit `dHash` (`9×8` grayscale, Hamming distance `<= 6`) clusters visually near-identical frames together with a percolation guard to prevent transitive mega-clusters.
-4. **Cross-Stage Zero-Leakage (`yolo_dataset` ↔ `cls_dataset` = `0/0/0`)**: `train_classifier.py --dataset binary` pins all `2,505` matching clusters to the exact same `train`/`val`/`test` partition as `data/yolo_dataset` (`0` conflicts, `0` cross-stage leaks verified in `data/cls_dataset/split_summary.json`).
+4. **Cross-Stage Zero-Leakage (`yolo_dataset` ↔ `cls_dataset` = `0/0/0`)**: `classifier_core.py --dataset binary` (and per-model Stage 2 runners) pins all `2,505` matching clusters to the exact same `train`/`val`/`test` partition as `data/yolo_dataset` (`0` conflicts, `0` cross-stage leaks verified in `data/cls_dataset/split_summary.json`).
 5. **Strict Val/OOF-Only Tuning & LHT Preservation**: Stage 1 `yolo_conf = 0.30` is selected strictly on `val` (`n=978`); Stage 2A binary decision thresholds (`OOF_thr`) and Full-Dev Refit epoch counts (median best fold epoch) are derived strictly from 5-fold out-of-fold predictions on `dev` without touching the held-out `test` split. Horizontal/vertical flips (`fliplr=0.0, flipud=0.0`) are disabled across all stages to preserve Left-Hand Traffic geometry.
 
 ### Stratified Group 5-Fold Cross-Validation Results (Dev Pool, 5/5 Folds 0/0/0 Verified)
