@@ -10,7 +10,7 @@ from alert import BANGKOK_TZ, CAMERAS_PATH, _num, resolve_location_fields, send_
 from classifier_core import build_model, get_transforms, select_device
 
 YOLO_WEIGHTS, CLS_WEIGHTS, SUBTYPE_CLS_WEIGHTS, SNAPSHOT_DIR = Path("models/yolo26m_best.pt"), Path("models/shufflenet_v2_best.pt"), Path("models/multiclass/shufflenet_v2_best.pt"), Path("results/alert_snapshots")
-DEFAULT_YOLO_CONF, IMAGE_EXTS = 0.30, {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+DEFAULT_YOLO_CONF, IMAGE_EXTS = 0.35, {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 BOX_LABELS = {"1_rear_end": "REAR-END", "2_t_bone": "T-BONE", "3_sideswipe": "SIDESWIPE", "1_accident": "ACCIDENT"}
 EMAIL_LABELS = {"1_rear_end": "ชนท้าย (Rear-End)", "2_t_bone": "ชนข้างกลางลำ (T-Bone)", "3_sideswipe": "เฉี่ยวชนด้านข้าง (Sideswipe)", "1_accident": "อุบัติเหตุ (Accident)"}
 
@@ -179,7 +179,7 @@ if __name__ == "__main__":
     for fl, kw in (
         ("--source", dict(required=True, help="ไฟล์ภาพ โฟลเดอร์ วิดีโอ หรือ 0 เว็บแคม")), ("--email", dict(dest="email_to", default=os.environ.get("ALERT_EMAIL") or None, help="อีเมลผู้รับ (.env)")), ("--camera", dict(dest="camera_id", default="cam_01", help="รหัสกล้อง")), ("--location", dict(default=None, help="ชื่อสถานที่เอง")), ("--lat", dict(type=float, default=None, help="ละติจูด GPS")),
         ("--lon", dict(type=float, default=None, help="ลองจิจูด GPS")), ("--cameras", dict(dest="cameras_path", type=Path, default=CAMERAS_PATH, help="พาธ cameras.json")), ("--yolo", dict(dest="yolo_weights", type=Path, default=YOLO_WEIGHTS, help="โมเดล Stage 1")), ("--cls", dict(dest="cls_weights", type=Path, default=CLS_WEIGHTS, help="โมเดล Stage 2A")), ("--subtype-cls", dict(dest="subtype_cls_weights", default=None, help="โมเดล Stage 2B หรือ none")),
-        ("--yolo-conf", dict(type=float, default=DEFAULT_YOLO_CONF, help="เกณฑ์ Stage 1 YOLO (0.30)")), ("--cls-conf", dict(type=float, default=None, help="เกณฑ์ Stage 2 (อัตโนมัติ)")), ("--confirm-frames", dict(type=int, default=3, help="เฟรมติดกันก่อนแจ้งเตือน")), ("--cooldown", dict(dest="cooldown_sec", type=float, default=15.0, help="เวลารอส่งซ้ำ")), ("--output-dir", dict(type=Path, default=None, help="โฟลเดอร์ภาพหลักฐาน")),
+        ("--yolo-conf", dict(type=float, default=DEFAULT_YOLO_CONF, help="เกณฑ์ Stage 1 YOLO (0.35)")), ("--cls-conf", dict(type=float, default=None, help="เกณฑ์ Stage 2 (อัตโนมัติ)")), ("--confirm-frames", dict(type=int, default=3, help="เฟรมติดกันก่อนแจ้งเตือน")), ("--cooldown", dict(dest="cooldown_sec", type=float, default=15.0, help="เวลารอส่งซ้ำ")), ("--output-dir", dict(type=Path, default=None, help="โฟลเดอร์ภาพหลักฐาน")),
         ("--log-path", dict(type=Path, default=None, help="พาธไฟล์ log")), ("--smtp-user", dict(default=None, help="อีเมลผู้ส่ง SMTP")), ("--ssl", dict(dest="use_ssl", action="store_true", help="ใช้ SMTPS (465)")), ("--dry-run", dict(action="store_true", help="โหมดทดสอบ")), ("--device", dict(default=None, help="อุปกรณ์ (mps/cuda/cpu)")),
     ): p.add_argument(fl, **kw)
     args = p.parse_args()
