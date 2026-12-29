@@ -19,27 +19,27 @@ Stage 1: YOLO26m (train_yolo26m.py)
                                            │ (single image or N consecutive video frames)
                                            ▼
                                         Alert Engine (detect.py + alert.py + cameras.json)
-                                           • Annotated evidence snapshot + ASCII footer bar
-                                           • Thai UTF-8 SMTP TLS email (WHAT / WHERE / WHEN)
-                                           • Asia/Bangkok (UTC+7 BE + ISO-8601) & Google Maps GPS
-                                           • Per-camera cooldown (isolated from --dry-run) + 0600 JSONL log
+                                           • Annotated evidence snapshot (bounding box + subtype tag)
+                                           • Thai UTF-8 Gmail SMTP TLS email (type, confidence, location, time)
+                                           • Thailand time (UTC+7 BE) & Google Maps GPS link
+                                           • Per-camera cooldown (15s default)
 ```
 
 ## Repository Structure
 
-Compact modular codebase: **`1,151` core Python lines across 7 files** (`+ 9` lines `.env.example` = **`1,160` lines total**; plus `cameras.json` `37` lines and `requirements.txt` `12` lines).
+Minimal modular codebase: **`308` core Python lines across 7 files** (plus `cameras.json` `37` lines, `requirements.txt` `10` lines, and `.env.example` `9` lines).
 
 ```text
 cctv-accident-pipeline/
-├── train_yolo26m.py          # (127 lines) Stage 1: Prepare 0/0/0 YOLO dataset + train/eval YOLO26m
-├── train_shufflenet_v2.py    # ( 21 lines) Stage 2A/2B Active Winner: ShuffleNetV2 x2.0 CLI runner
-├── train_efficientnet_b7.py  # ( 21 lines) Stage 2A/2B Baseline: EfficientNet-B7 CLI runner
-├── train_nasnet_a_large.py   # ( 19 lines) Stage 2A/2B Baseline: NASNet-A-Large CLI runner
-├── classifier_core.py        # (650 lines) Shared Stage 2 engine: 3-Layer 0/0/0, 5-Fold CV, OOF Calibration
-├── detect.py                 # (187 lines) End-to-end inference: Stage 1 + 2A + 2B + evidence snapshot + alert
-├── alert.py                  # (126 lines) Alert engine: Thai UTF-8 SMTP TLS, GPS resolver, UTC+7 BE/ISO, 0600 JSONL
-├── cameras.json              # ( 37 lines) CCTV camera registry (5 cameras: location, road, province, GPS lat/lon)
-├── requirements.txt          # ( 12 lines) Reproducible Python dependency bounds (incl. tzdata)
+├── train_yolo26m.py          # ( 21 lines) Stage 1: Train & evaluate YOLO26m (1-class accident)
+├── train_shufflenet_v2.py    # ( 18 lines) Stage 2A/2B Active Winner: ShuffleNetV2 x2.0
+├── train_efficientnet_b7.py  # ( 18 lines) Stage 2A/2B Baseline: EfficientNet-B7
+├── train_nasnet_a_large.py   # ( 16 lines) Stage 2A/2B Baseline: NASNet-A-Large
+├── classifier_core.py        # (124 lines) Shared Stage 2 trainer: 5-Fold Group CV + OOF T* + Refit
+├── detect.py                 # ( 72 lines) End-to-end inference: Stage 1 + 2A + 2B + snapshot + alert
+├── alert.py                  # ( 39 lines) Thai UTF-8 Gmail SMTP TLS alert + GPS + UTC+7 + cooldown
+├── cameras.json              # ( 37 lines) CCTV camera registry (5 cameras: location, road, province, GPS)
+├── requirements.txt          # ( 10 lines) Reproducible Python dependency bounds
 ├── .env.example              # (  9 lines) Safe SMTP / recipient template (copy to .env; never commit .env)
 └── .gitignore                # Excludes .env, data/, models/, *.pt, results/, runs/
 ```
@@ -48,13 +48,13 @@ Runtime directories (`data/`, `models/`, `results/`) are intentionally gitignore
 
 ## Setup & Installation
 
-Tested on **Python 3.13.7** (macOS Apple Silicon M4 MPS / CPU; cross-platform safe on Linux/Windows via `tzdata` and fixed `UTC+7` fallback).
+Tested on **Python 3.13.7** (macOS Apple Silicon M4 MPS / CPU).
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
-# Configure SMTP alert credentials (for live email sending; not required for --dry-run)
+# Configure Gmail SMTP alert credentials
 cp .env.example .env
 chmod 600 .env
 # Edit .env with your SMTP_USER, SMTP_PASSWORD (App Password), and ALERT_EMAIL
@@ -62,65 +62,32 @@ chmod 600 .env
 
 ## Usage (CLI Commands)
 
-### 1. Stage 1 — Train / Evaluate YOLO26m (`train_yolo26m.py`)
+### 1. Stage 1 — Train YOLO26m (`train_yolo26m.py`)
 ```bash
-# Train & evaluate on held-out Test split (saves models/yolo26m_best.pt & results/yolo_metrics.json)
-.venv/bin/python train_yolo26m.py --epochs 10 --close-mosaic 2 --warmup-epochs 1.0 --imgsz 640 --batch 8
-
-# Evaluate existing checkpoint only
-.venv/bin/python train_yolo26m.py --eval-only --batch 8
+.venv/bin/python train_yolo26m.py --epochs 10 --batch 8
 ```
 
-### 2. Stage 2A & 2B — Train, Calibrate & Evaluate Classifiers (Per-Model & All-3 Comparison)
+### 2. Stage 2A & 2B — Train Classifiers (Per-Model)
 ```bash
-# Train/evaluate a single model directly via its per-model script (Stage 2A binary or Stage 2B multiclass)
-.venv/bin/python train_shufflenet_v2.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
-.venv/bin/python train_efficientnet_b7.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
-.venv/bin/python train_nasnet_a_large.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
+# Stage 2A (Binary Verifier: 0_normal vs 1_accident)
+.venv/bin/python train_shufflenet_v2.py --dataset binary --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train_efficientnet_b7.py --dataset binary --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train_nasnet_a_large.py --dataset binary --folds 5 --epochs 5 --batch-size 32
 
-# Run all 3 models with 5-Fold StratifiedGroupKFold CV + OOF Temperature Scaling + Full-Dev Refit + statistical tests
-# Stage 2A (Binary Verifier): writes models/*_best.pt, results/cv_binary.json, results/classifier_metrics.json
-.venv/bin/python classifier_core.py --dataset binary --cv-folds 5 --epochs 5 --batch-size 32
-
-# Stage 2B (4-Class Collision Subtype): writes models/multiclass/*_best.pt, results/cv_multiclass.json, results/classifier_multiclass_metrics.json
-.venv/bin/python classifier_core.py --dataset multiclass --cv-folds 5 --epochs 5 --batch-size 32
-
-# Post-hoc Guo et al. (ICML 2017) OOF Temperature Scaling on existing checkpoints without retraining weights
-.venv/bin/python classifier_core.py --dataset binary --calibrate-oof
-.venv/bin/python classifier_core.py --dataset multiclass --calibrate-oof --models-dir models/multiclass
-
-# Evaluate existing calibrated checkpoints on CPU/MPS without retraining (all 3 models or single per-model script)
-.venv/bin/python classifier_core.py --dataset binary --eval-only
-.venv/bin/python classifier_core.py --dataset multiclass --eval-only --models-dir models/multiclass
-.venv/bin/python train_shufflenet_v2.py --dataset binary --eval-only
+# Stage 2B (4-Class Collision Subtype: normal / rear-end / t-bone / sideswipe)
+.venv/bin/python train_shufflenet_v2.py --dataset multiclass --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train_efficientnet_b7.py --dataset multiclass --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train_nasnet_a_large.py --dataset multiclass --folds 5 --epochs 5 --batch-size 32
 ```
 
-### 3. End-to-End Detection & Alerting (`detect.py`)
+### 3. End-to-End Detection & Email Alerting (`detect.py`)
 ```bash
-# Dry-run on a single image, folder, video (.mp4), or webcam (0) with Stage 1 + calibrated Stage 2A + 2B
+# Run on an image, video (.mp4), RTSP stream, or webcam (0) and send Gmail alert (uses ALERT_EMAIL from .env)
 .venv/bin/python detect.py \
   --source results/thai_curated/thai_scene_04.jpg \
   --camera cam_01 \
   --yolo-conf 0.35 \
-  --confirm-frames 3 \
-  --email safety-ops@example.com \
-  --dry-run
-
-# Disable Stage 2B subtype model (run Stage 1 + Stage 2A only)
-.venv/bin/python detect.py --source path/to/image.jpg --camera cam_01 --subtype-cls none --dry-run
-```
-- Override location safely: passing `--location "<Custom Place>"` without `--lat/--lon` clears the default camera's GPS coordinates so mismatched coordinates are never attached.
-- Live alerting: omit `--dry-run` and pass `--email <recipient>` (or set `ALERT_EMAIL` in `.env`). Transient SMTP/network errors are logged and never crash live video/RTSP loops.
-
-### 4. Standalone Email Alert Test (`alert.py`)
-```bash
-.venv/bin/python alert.py \
-  --to safety-ops@example.com \
-  --camera cam_01 \
-  --type "ชนท้าย (Rear-End)" \
-  --confidence 1.0000 \
-  --stage1-conf 0.3981 \
-  --dry-run
+  --confirm-frames 3
 ```
 
 ## Anti-Leakage & Evaluation Protocol (0/0/0)
