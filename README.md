@@ -8,7 +8,7 @@ Two-stage cascaded deep learning pipeline for automated CCTV road accident detec
 CCTV Frame / Video / RTSP
    │
    ▼
-Stage 1: YOLO26m (train_yolo26m.py)
+Stage 1: YOLO26m (train.py --model yolo26m)
    │  1-class accident localization (640×640, 10 ep, LHT zero-flip, val-optimal conf=0.35)
    ├──► +20% padded ROI crop ──► Stage 2A: Binary Verifier (ShuffleNetV2 x2.0)
    │                               0_normal vs 1_accident (5-Fold CV + Full-Dev Refit, OOF_thr=0.51, T*=0.618)
@@ -18,7 +18,7 @@ Stage 1: YOLO26m (train_yolo26m.py)
                                            (5-Fold CV + Full-Dev Refit, full-frame parity, pure argmax, T*=1.504)
                                            │ (single image or N consecutive video frames)
                                            ▼
-                                        Alert Engine (detect.py + alert.py + cameras.json)
+                                        Alert Engine (alert.py + cameras.json)
                                            • Annotated evidence snapshot (bounding box + subtype tag)
                                            • Thai UTF-8 Gmail SMTP TLS email (type, confidence, location, time)
                                            • Thailand time (UTC+7 BE) & Google Maps GPS link
@@ -27,17 +27,12 @@ Stage 1: YOLO26m (train_yolo26m.py)
 
 ## Repository Structure
 
-Minimal modular codebase: **`308` core Python lines across 7 files** (plus `cameras.json` `37` lines, `requirements.txt` `10` lines, and `.env.example` `9` lines).
+Minimal zero-redundancy codebase: **`247` Python lines across only 2 files (`train.py` + `alert.py`)** covering model training and email alerting (plus `cameras.json`, `requirements.txt`, and `.env.example`).
 
 ```text
 cctv-accident-pipeline/
-├── train_yolo26m.py          # ( 21 lines) Stage 1: Train & evaluate YOLO26m (1-class accident)
-├── train_shufflenet_v2.py    # ( 18 lines) Stage 2A/2B Active Winner: ShuffleNetV2 x2.0
-├── train_efficientnet_b7.py  # ( 18 lines) Stage 2A/2B Baseline: EfficientNet-B7
-├── train_nasnet_a_large.py   # ( 16 lines) Stage 2A/2B Baseline: NASNet-A-Large
-├── classifier_core.py        # (124 lines) Shared Stage 2 trainer: 5-Fold Group CV + OOF T* + Refit
-├── detect.py                 # ( 72 lines) End-to-end inference: Stage 1 + 2A + 2B + snapshot + alert
-├── alert.py                  # ( 39 lines) Thai UTF-8 Gmail SMTP TLS alert + GPS + UTC+7 + cooldown
+├── train.py                  # (135 lines) All model training: YOLO26m (Stage 1) & ShuffleNetV2 / EffNet-B7 / NASNet-A (Stage 2A/2B)
+├── alert.py                  # (112 lines) End-to-end 3-stage detection + snapshot + Thai UTF-8 Gmail SMTP TLS alert
 ├── cameras.json              # ( 37 lines) CCTV camera registry (5 cameras: location, road, province, GPS)
 ├── requirements.txt          # ( 10 lines) Reproducible Python dependency bounds
 ├── .env.example              # (  9 lines) Safe SMTP / recipient template (copy to .env; never commit .env)
@@ -62,28 +57,26 @@ chmod 600 .env
 
 ## Usage (CLI Commands)
 
-### 1. Stage 1 — Train YOLO26m (`train_yolo26m.py`)
+### 1. Train Models (`train.py`)
 ```bash
-.venv/bin/python train_yolo26m.py --epochs 10 --batch 8
-```
+# Stage 1 (YOLO26m)
+.venv/bin/python train.py --model yolo26m --epochs 10 --batch-size 8
 
-### 2. Stage 2A & 2B — Train Classifiers (Per-Model)
-```bash
 # Stage 2A (Binary Verifier: 0_normal vs 1_accident)
-.venv/bin/python train_shufflenet_v2.py --dataset binary --folds 5 --epochs 5 --batch-size 32
-.venv/bin/python train_efficientnet_b7.py --dataset binary --folds 5 --epochs 5 --batch-size 32
-.venv/bin/python train_nasnet_a_large.py --dataset binary --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train.py --model shufflenet_v2 --dataset binary --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train.py --model efficientnet_b7 --dataset binary --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train.py --model nasnetalarge --dataset binary --folds 5 --epochs 5 --batch-size 32
 
 # Stage 2B (4-Class Collision Subtype: normal / rear-end / t-bone / sideswipe)
-.venv/bin/python train_shufflenet_v2.py --dataset multiclass --folds 5 --epochs 5 --batch-size 32
-.venv/bin/python train_efficientnet_b7.py --dataset multiclass --folds 5 --epochs 5 --batch-size 32
-.venv/bin/python train_nasnet_a_large.py --dataset multiclass --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train.py --model shufflenet_v2 --dataset multiclass --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train.py --model efficientnet_b7 --dataset multiclass --folds 5 --epochs 5 --batch-size 32
+.venv/bin/python train.py --model nasnetalarge --dataset multiclass --folds 5 --epochs 5 --batch-size 32
 ```
 
-### 3. End-to-End Detection & Email Alerting (`detect.py`)
+### 2. Detect & Send Email Alert (`alert.py`)
 ```bash
 # Run on an image, video (.mp4), RTSP stream, or webcam (0) and send Gmail alert (uses ALERT_EMAIL from .env)
-.venv/bin/python detect.py \
+.venv/bin/python alert.py \
   --source results/thai_curated/thai_scene_04.jpg \
   --camera cam_01 \
   --yolo-conf 0.35 \
@@ -96,7 +89,7 @@ Every dataset split enforces a **3-layer within-dataset zero-leakage guard**, **
 1. **Video/Clip Grouping (`shared_video_ids = 0`)**: Frames from the same `video_id` are never split across `train`/`val`/`test` or CV folds.
 2. **Exact Deduplication (`shared_md5 = 0`)**: Byte-identical images are removed prior to splitting.
 3. **Perceptual Near-Duplicate Clustering (`cross_split_dhash_le_6 = 0`)**: 64-bit `dHash` (`9×8` grayscale, Hamming distance `<= 6`) clusters visually near-identical frames together with a percolation guard to prevent transitive mega-clusters.
-4. **Cross-Stage Zero-Leakage (`yolo_dataset` ↔ `cls_dataset` = `0/0/0`)**: `classifier_core.py --dataset binary` (and per-model Stage 2 runners) pins all `2,505` matching clusters to the exact same `train`/`val`/`test` partition as `data/yolo_dataset` (`0` conflicts, `0` cross-stage leaks verified in `data/cls_dataset/split_summary.json`).
+4. **Cross-Stage Zero-Leakage (`yolo_dataset` ↔ `cls_dataset` = `0/0/0`)**: All `2,505` matching clusters in `data/cls_dataset` are pinned to the exact same `train`/`val`/`test` partition as `data/yolo_dataset` (`0` conflicts, `0` cross-stage leaks verified in `data/cls_dataset/split_summary.json`), and `train.py` reads `sample_to_cluster` / `sample_to_vid` for zero-leakage `StratifiedGroupKFold`.
 5. **Strict Val/OOF-Only Tuning, Post-Hoc Calibration & LHT Preservation**: Stage 1 `yolo_conf = 0.35` is selected strictly on `val` (`n=978`); Stage 2A/2B scalar temperatures (`T*`, Guo et al. ICML 2017), binary decision thresholds (`OOF_thr`), and Full-Dev Refit epoch counts (median best fold epoch) are derived strictly from 5-fold out-of-fold predictions on `dev` without touching the held-out `test` split. Horizontal/vertical flips (`fliplr=0.0, flipud=0.0`) are disabled across all stages to preserve Left-Hand Traffic geometry.
 
 ### Stratified Group 5-Fold Cross-Validation Results (Dev Pool, 5/5 Folds 0/0/0 Verified)
@@ -128,7 +121,7 @@ Full IEEE-grade technical evaluation tables, curves, 5-fold CV breakdowns, Guo e
 | **Stage 2B** | EfficientNet-B7 (4-Class Pure `argmax`, `T*=1.733`) | Frame `Acc = 62.59% [54.92–70.82%]`, `Macro-F1 = 0.4941`, `MCC = 0.4588`, **`ECE15 = 0.1598 -> 0.0508 (-68.2%)`**, `NLL = 0.9991`, `Rear-End F1 = 0.814`, `T-Bone F1 = 0.274`, Clip 4c `56.45%`, Seg 4c `72.22%` / 3c `75.00%`, Rear vs Lateral `82.17%`, MPS `48.5 FPS` | `results/classifier_multiclass_metrics.json` |
 | **Stage 2B** | NASNet-A-Large (4-Class Pure `argmax`, `T*=1.943`) | Frame `Acc = 54.11% [46.37–63.09%]`, `Macro-F1 = 0.4272`, `MCC = 0.3184`, `ECE15 = 0.2272 -> 0.0715 (-68.5%)`, `NLL = 1.0870`, `Rear-End F1 = 0.641`, `T-Bone F1 = 0.236`, Clip 4c `40.32%`, Seg 4c `62.96%` / 3c `65.74%`, Rear vs Lateral `76.09%`, MPS `35.3 FPS` | `results/classifier_multiclass_metrics.json` |
 
-> **Guo et al. (ICML 2017) OOF Calibration Finding**: Across all **6/6** models, post-hoc OOF Temperature Scaling (`--calibrate-oof`) lowers Held-Out Test `ECE-15` by **`-21.5%` to `-78.3%`** and reduces both Test `NLL` (`-3.6%` to `-18.9%`) and `Brier` (`-0.5%` to `-10.7%`) with zero test leakage. Stage 2A learns `T* < 1` (`0.618 / 0.696 / 0.729`) to correct mild `label_smoothing=0.05` underconfidence, whereas Stage 2B exhibits strictly monotonic `T* > 1` (`1.504 -> 1.733 -> 1.943`) across capacity (`5.35M -> 63.80M -> 84.74M` params), directly reproducing Guo et al.'s capacity-overconfidence theorem.
+> **Guo et al. (ICML 2017) OOF Calibration Finding**: Across all **6/6** models, post-hoc OOF Temperature Scaling (fitted automatically inside `train.py`) lowers Held-Out Test `ECE-15` by **`-21.5%` to `-78.3%`** and reduces both Test `NLL` (`-3.6%` to `-18.9%`) and `Brier` (`-0.5%` to `-10.7%`) with zero test leakage. Stage 2A learns `T* < 1` (`0.618 / 0.696 / 0.729`) to correct mild `label_smoothing=0.05` underconfidence, whereas Stage 2B exhibits strictly monotonic `T* > 1` (`1.504 -> 1.733 -> 1.943`) across capacity (`5.35M -> 63.80M -> 84.74M` params), directly reproducing Guo et al.'s capacity-overconfidence theorem.
 
 ### Synchronized Batch=1 Streaming Latency (Apple M4 MPS & CPU)
 
@@ -176,5 +169,5 @@ Peer-reviewed architectures, statistical tests, calibration & domain references 
 ## CCTV Privacy, Security & PDPA Notice
 
 Deploying automated CCTV analytics involves personal data (vehicle license plates, faces, camera GPS metadata, and operator emails) governed by **Thailand's Personal Data Protection Act B.E. 2562 (PDPA)** and institutional ethics guidelines:
-- **Transport & Secret Hygiene**: `alert.py` enforces verified TLS (`ssl.create_default_context()`), strips C0/DEL control characters against email header injection, restricts `results/alerts_log.jsonl` to `0600` permissions (best-effort), keeps `.env` untracked, and never logs SMTP passwords.
-- **Anonymization & Retention**: Current evidence snapshots (`results/alert_snapshots/`) are unblurred full/annotated CCTV frames intended for authorized emergency-response review. Before sharing snapshots externally or publishing datasets/figures, operators MUST enable automated face and license-plate redaction/blurring, enforce strict retention/deletion windows on snapshots and JSONL logs, and maintain human-in-the-loop verification prior to dispatch.
+- **Transport & Secret Hygiene**: `alert.py` enforces verified TLS (`ssl.create_default_context()`) over Gmail SMTP port `587`, keeps `.env` untracked, and never logs SMTP passwords.
+- **Anonymization & Retention**: Current evidence snapshots (`results/alert_snapshots/`) are unblurred full/annotated CCTV frames intended for authorized emergency-response review. Before sharing snapshots externally or publishing datasets/figures, operators MUST enable automated face and license-plate redaction/blurring, enforce strict retention/deletion windows on snapshots, and maintain human-in-the-loop verification prior to dispatch.
